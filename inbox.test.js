@@ -355,3 +355,72 @@ test('a project change during vector lookup discards the result',async()=>{
   });
   assert.equal((await h.read('a','发布检查')).action,'allow');
 });
+
+function sample(id,text,extra={}){
+  return {project:'C:/A',id,text,time:10,ready:true,...extra};
+}
+test('conflict blocks recall, remote access and sync until one version is archived',async()=>{
+  let calls=0;
+  const h=host(null,null,{onlineProjects:['C:/A'],notes:[
+    sample('a',rule),sample('b','本项目的发布窗口由交付组确认'),sample('c',rule,{project:'C:/B'})
+  ]},()=>{calls++;throw Error()});
+  assert.equal((await h.status('C:/A')).conflicts,2);
+  assert.equal((await h.read('a2')).action,'allow');
+  assert.equal(calls,0);
+  assert.equal(await h.finish(h.notes[0],'a','C:/A'),false);
+  assert.match((await h.read('b')).blocks[0].text,/运营组/);
+  const before=h.notes[1];
+  assert.ok((await h.edit(before,{kind:'archive'})).ok);
+  assert.equal((await h.edit(before,{kind:'remove'})).error,'stale');
+  assert.match((await h.read('a2','同步记忆')).blocks[0].text,/运营组/);
+  assert.ok((await h.edit(h.notes[1],{kind:'restore'})).ok);
+  const rows=(await h.panel({kind:'state'})).state.notes;
+  assert.equal(rows[0].status,'approved');
+  assert.equal(rows[1].ready,false);
+  assert.equal(rows[1].conflictWith,rule);
+});
+test('rule polarity, package selection and structured values are scoped by subject',async()=>{
+  for(const pair of [['本项目默认使用 pnpm','本项目禁止使用 pnpm'],['默认使用 npm','统一使用 yarn'],
+    ['发布前必须运行测试','发布前不要运行测试'],['开发端口为 3000','开发端口为 8080'],
+    ['Always run tests','Must not run tests']]){
+    const h=host(null,null,{notes:[...pair.map((s,i)=>sample(String(i),s)),sample('z','生产端口为 9000')]});
+    assert.equal((await h.status('C:/A')).conflicts,2,pair.join('/'));
+  }
+});
+test('expired notes stay out of review and recall, bulk archive is scoped and reversible',async()=>{
+  const h=host(null,null,{notes:[sample('a',rule,{expiresAt:1}),sample('b',rule,{project:'C:/B',expiresAt:1}),
+    sample('d','项目默认使用 npm',{source:'user',ready:false,expiresAt:1})]});
+  assert.equal((await h.status('C:/A')).expired,2);
+  assert.equal((await h.read('a2')).action,'allow');
+  assert.equal((await h.review()).total,0);
+  assert.equal(await h.finish(h.notes[0],'a','C:/A'),false);
+  assert.ok((await h.panel({kind:'archiveExpired',project:'C:/A'})).ok);
+  assert.equal((await h.status('C:/A')).archived,2);
+  assert.ok(!h.notes[1].archived);
+  await h.edit(h.notes[0],{kind:'restore'});
+  assert.equal(h.notes[0].expiresAt,0);
+  assert.equal(h.notes[0].ready,false);
+});
+test('timed notes preserve expiry on edits, cannot be synced or silently made permanent',async()=>{
+  const h=host();await h.emit('a',rule);
+  await h.edit(h.notes[0],{ttl:7,priority:'high'});
+  const before=h.notes[0];
+  assert.ok(before.expiresAt>Date.now());
+  assert.ok(before.referenceOnly);
+  assert.equal((await h.read('a','同步记忆')).action,'allow');
+  assert.equal((await h.read('a2')).action,'context');
+  assert.equal(await h.finish(before,'a','C:/A'),false);
+  await h.edit(before,{beforeReference:true,priority:'low'});
+  assert.equal(h.notes[0].expiresAt,before.expiresAt);
+  assert.equal((await h.edit(before,{beforeReference:true,ttl:0})).error,'stale');
+  assert.equal((await h.edit(h.notes[0],{beforeReference:true,ttl:-7})).error,'unsafe');
+});
+test('importance breaks local ties without adding unrelated memories or expiring legacy notes',async()=>{
+  const h=host(null,null,{notes:[sample('a','发布窗口记录甲',{priority:'high'}),
+    sample('b','发布窗口记录乙',{priority:'low',time:Date.now()}),sample('c','文档配色使用红色',{priority:'high'})]});
+  const result=await h.read('a');
+  assert.equal(result.blocks.length,2);
+  assert.match(result.blocks[0].text,/记录甲/);
+  assert.equal((await h.status('C:/A')).approved,3);
+  assert.equal((await h.panel({kind:'state'})).state.notes[0].importance,75);
+});

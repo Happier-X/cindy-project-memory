@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "minCindyVersion": "0.1.212",
   "id": "project-memory",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "kind": "chip",
   "entry": "main.js",
   "icon": "assets/icon.png",

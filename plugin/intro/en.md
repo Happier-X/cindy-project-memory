@@ -1,3 +1,5 @@
+Review conflicts, expiry and archives by project. Adjust importance and lifetime per note. Timed notes skip native sync. Conflicting and expired notes are withheld from recall. Restore archived notes as drafts.
+
 Online hybrid recall is off by default. Enabling it per folder sends short queries (possibly the entire message), up to 24 approved summaries and up to 5 candidates in full to SiliconFlow. Reference-only notes participate but stay out of the native sync queue. Keep this off for private projects.
 
 In Review earlier conversations, open Extract lessons from selected messages to preview locally. Only when you submit, up to six checked excerpts are sent to the Cindy model, which may use cloud services and quota. Verify the resulting drafts. Unrelated turns no longer include the most recent note by default.

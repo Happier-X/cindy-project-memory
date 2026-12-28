@@ -64,13 +64,18 @@ $('scan').onclick=async()=>{
   try{
     const data=await send({kind:'scan',project,days:Number($('days').value)});
     if(!data){$('report').textContent=t('请查看下方提示','Check the notice below');return}
-    if([...$('project').options].some(o=>o.value===project)){$('project').value=project;$('search').value='';draw()}
+    if([...$('project').options].some(o=>o.value===project)){$('project').value=project;$('phase').value='active';$('search').value='';draw()}
     $('report').textContent=t('已读 '+data.seen+' 条消息，新增 '+data.added+' 条草稿，跳过已有 '+data.duplicates+' 条。','Read '+data.seen+', added '+data.added+', already present '+data.duplicates+'. ')+(data.partial?t('已达扫描上限，仅覆盖部分历史。','Partial scan. '):'')+(data.full?t('达到数量或容量上限。','Draft or storage limit reached.'):'');
   }finally{for(const id of ['scan','folder','days','loadFolders'])$(id).disabled=false}
 };
 $('category').add(new Option(t('全部类别','All categories'),''));
 for(const [value,title] of Object.entries(labels))$('category').add(new Option(title,value));
 $('category').onchange=()=>draw();
+const phases={active:t('未归档','Unarchived'),draft:t('待确认','Draft'),approved:t('可召回','Active'),conflict:t('疑似冲突','Conflict'),expired:t('已过期','Expired'),archived:t('已归档','Archived')};
+for(const [key,title] of Object.entries(phases))$('phase').add(new Option(title,key));
+$('phase').onchange=draw;
+$('cleanup').onclick=()=>send({kind:'archiveExpired',project:$('project').value});
+$('policy').textContent=t('重要性仅调整相关项顺序。限时备忘不同步原生记忆，仍遵循联网召回开关。冲突或过期时暂停召回，归档后可恢复为长期草稿。','Importance adjusts relevant matches. Timed notes skip native sync but follow online recall settings. Conflicts and expired notes are withheld. Restore archives as permanent drafts.');
 $('autoTitle').textContent=t('项目自动整理与向量缓存','Project AI and vector cache');
 $('onlineLabel').textContent=t('为当前目录启用联网混合召回','Enable online hybrid recall for this folder');
 $('onlineHint').textContent=t('需要硅基流动密钥。选用本插件的任务会自动向硅基流动发送短查询（可能包含整条消息）和最多 24 条已确认备忘的摘要，最多 5 条候选正文用于重排序。「仅供召回」也包含在内。处理保密内容请保持关闭。','Requires a SiliconFlow key. Selected tasks automatically send short queries (possibly the entire message) and up to 24 approved excerpts. Up to 5 full candidates are sent for reranking, including reference-only notes. Keep off for confidential work.');
@@ -110,7 +115,11 @@ function draw(){
   const a=state.activity;
   $('recent').textContent=a&&path===a.project?t('最近扫描 ','Latest scan ')+new Date(a.at).toLocaleString()+t(' · 新增 ',' · Added ')+a.added+(a.partial?t(' · 部分历史',' · Partial'):''):'';
   const q=$('search').value.toLowerCase();
-  const notes=state.notes.filter(n=>n.project===path && (!$("category").value||n.kind===$("category").value) && n.text.toLowerCase().includes(q)).reverse();
+  const group=state.notes.filter(n=>n.project===path),phase=$('phase').value;
+  const expired=group.filter(n=>n.status==='expired').length;
+  $('cleanup').disabled=!expired;
+  $('cleanup').textContent=t('归档本项目过期项','Archive expired in project')+' ('+expired+')';
+  const notes=group.filter(n=>(phase==='active'?n.status!=='archived':n.status===phase) && (!$("category").value||n.kind===$("category").value) && n.text.toLowerCase().includes(q)).reverse();
   $('count').textContent=t('当前匹配 ','Matches ')+notes.length+' · '+t('本地占用 ','Local ')+Math.ceil(state.size/1024)+' / 4096 KB';
   const list=$('list');list.replaceChildren();
   if(!notes.length)list.textContent=t('暂无匹配。可以在项目对话中说“本项目的发布窗口由运营组确认”。','No matches. Try “This project requires release approval by Operations.”');
@@ -119,8 +128,15 @@ function draw(){
     area.maxLength=240;area.rows=2;area.value=n.text;area.setAttribute('aria-label',t('备忘内容','Note'));
     bar.className='actions';
     label.textContent=n.referenceOnly?t('仅供召回','Reference only'):n.ready?t('待同步','Approved'):t('待确认','Review');
+    if(n.status!=='approved')label.textContent=phases[n.status];
+    label.textContent+=t(' · 重要性 ',' · Importance ')+n.importance+'/100'+(n.expiresAt?t(' · 到期 ',' · Expires ')+new Date(n.expiresAt).toLocaleString():'');
+    if(n.conflictWith){
+      const warning=document.createElement('strong');
+      warning.textContent=(n.ready?t('已暂停召回，请编辑或归档其中一条。另一条为 ','Withheld. Edit or archive one rule. Other rule — '):t('草稿待核对，另一条为 ','Draft to review against — '))+n.conflictWith;
+      card.append(warning);
+    }
     bar.append(label);
-    const op={id:n.id,before:n.text,ready:n.ready,beforeReference:!!n.referenceOnly,project:path};
+    const op={revision:n.revision||0,id:n.id,before:n.text,ready:n.ready,beforeReference:!!n.referenceOnly,project:path};
     function button(title,fn,primary=false){
       const b=document.createElement('button');b.textContent=title;b.onclick=fn;
       if(primary)b.className='primary';bar.append(b);return b;
@@ -129,9 +145,31 @@ function draw(){
       if(del.dataset.confirm)send({...op,kind:'remove'});
       else {del.dataset.confirm='1';del.textContent=t('确认删除','Confirm removal')}
     });
+    if(n.archived){
+      area.readOnly=true;
+      button(t('恢复为草稿','Restore draft'),()=>send({...op,kind:'restore'}));
+    }else{
+    button(t('归档','Archive'),()=>send({...op,kind:'archive'}));
+    const controls=document.createElement('div');controls.className='actions';
+    const priority=document.createElement('select'),ttl=document.createElement('select');
+    priority.setAttribute('aria-label',t('重要性','Importance'));
+    ttl.setAttribute('aria-label',t('有效期','Lifetime'));
+    for(const [key,title] of [['auto',t('自动评分','Auto')],['high',t('高优先','High')],['low',t('低优先','Low')]])priority.add(new Option(title,key));
+    priority.value=n.priority||'auto';
+    priority.onchange=()=>{op.priority=priority.value};
+    if(n.expiresAt)ttl.add(new Option(t('保留到期时间','Keep expiry'),'keep'));
+    ttl.add(new Option(t('长期有效','Permanent'),'0'));
+    for(const days of [7,30,90,180])ttl.add(new Option(days+t(' 天内有效',' days'),String(days)));
+    controls.append(priority,ttl);card.append(controls);
     button(t('存草稿','Save draft'),()=>send({...op,kind:'save',text:area.value}));
     button(t('仅供召回','Reference only'),()=>send({...op,kind:'save',text:area.value,approve:true,referenceOnly:true}));
-    button(t('确认同步','Approve'),()=>send({...op,kind:'save',text:area.value,approve:true}),true);
+    const sync=button(t('确认同步','Approve'),()=>send({...op,kind:'save',text:area.value,approve:true}),true);
+    ttl.onchange=()=>{
+      if(ttl.value==='keep')delete op.ttl;else op.ttl=Number(ttl.value);
+      sync.disabled=ttl.value!=='0';
+    };
+    ttl.onchange();
+    }
     if(n.source){
       const info=document.createElement('small');
       info.textContent=(n.deep?t('片段归纳 · ','Extract · '):'')+[labels[n.kind],n.source==='user'?t('用户','User'):t('AI · 待核实','AI · verify'),new Date(n.time).toLocaleDateString()].join(' · ');
@@ -237,7 +275,7 @@ $('deepen').onclick=async()=>{
     if(token!==epoch)return;
     resetPreview();
     if(!r){$('progress').textContent=t('未确认完成，请刷新并重新预览。','Refresh and preview again.');return}
-    if(r.added){$('project').value=project;$('category').value='';$('search').value='';draw()}
+    if(r.added){$('project').value=project;$('phase').value='active';$('category').value='';$('search').value='';draw()}
     $('progress').textContent=t('新增待确认草稿 ','New drafts ')+r.added;
   }finally{busy(false)}
 };

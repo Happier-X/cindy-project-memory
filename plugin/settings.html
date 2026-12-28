@@ -1,65 +1,25 @@
 <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{color-scheme:light dark;font:14px/1.6 system-ui}body{margin:16px;max-width:560px}
-input,button{font:inherit;border:1px solid #8888;border-radius:8px;padding:7px 12px}
-input{width:100%;box-sizing:border-box;margin-bottom:10px}button{cursor:pointer}#save{background:#126141;color:white}
-output{display:block;margin-top:10px}
+:root{color-scheme:light dark;font:14px/1.6 system-ui,sans-serif}body{margin:16px;max-width:640px}
+input{font:inherit;border:1px solid #8888;border-radius:8px;padding:8px 12px;width:100%;box-sizing:border-box}
+button{font:inherit;border:1px solid #8886;border-radius:8px;padding:8px 14px;cursor:pointer;background:transparent;color:inherit}
+.primary{background:#136450;color:#fff;border-color:#136450}
+section{margin:16px 0;padding:16px;border:1px solid #8885;border-radius:12px}
+.ok{color:light-dark(#136450,#76dac0)}p{margin:8px 0}
 </style>
-<style>
-body{margin:12px;max-width:720px;font-family:system-ui,sans-serif}
-header,.actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-header strong{font-size:17px;margin-right:auto}
-button,select{padding:5px 9px;background:transparent;color:inherit;border:1px solid #8886;border-radius:8px;font:inherit}
-select,textarea{width:100%;box-sizing:border-box;font:inherit;color:inherit}option{background:Canvas}
-textarea{border:0;resize:vertical;background:transparent;line-height:1.6}
-button:hover{background:#8882}button:disabled{opacity:.5}
-article{border:1px solid #8885;border-radius:12px;padding:10px;margin:10px 0}
-.primary{background:#126141;color:white}.primary:hover{background:#16734e}
-small,summary{font-size:13px}small{opacity:.8}summary{cursor:pointer;font-weight:bold}
-.actions small{margin-right:auto}details{border-top:1px solid #8884;margin-top:18px;padding:12px 0}
-#notice{color:light-dark(#964015,#ffb980)}
-.actions select{width:auto;max-width:100%}article strong{display:block;overflow-wrap:anywhere}#search{margin:8px 0}#list{max-height:360px;overflow:auto}
-#snippets{max-height:310px;overflow:auto;overflow-wrap:anywhere}
-#snippets label{display:block;border-bottom:1px solid #8884;padding:10px 4px}
-#snippets input{width:auto;margin:0 8px 0 0}
-#snippets span{display:block;white-space:pre-wrap}
-</style>
-<header><strong id="title"></strong><button id="refresh"></button><button id="pause"></button></header>
-<p id="hint"></p>
-<label style="display:block;margin:6px 0"><input style="width:auto" type="checkbox" id="autoApprove"> <span id="autoApproveLabel"></span></label>
-<label style="display:block;margin:6px 0"><input style="width:auto" type="checkbox" id="autoMine"> <span id="autoMineLabel"></span></label>
-<button id="testAI"></button><output id="tested"></output>
-<details id="archive"><summary id="archiveTitle"></summary>
-<p id="archiveHint"></p><select id="folder" aria-label="Project history"></select>
-<div class="actions" style="margin-top:8px"><select style="width:auto" id="days" aria-label="Days"></select><button id="scan" class="primary" disabled></button><button id="loadFolders"></button></div>
-<output id="report" aria-live="polite"></output>
-<details id="deep"><summary id="deepTitle"></summary>
-<p id="deepHint"></p>
-<div class="actions"><button id="preview"></button><button id="older" disabled></button></div>
-<section id="snippets"></section><output id="progress" aria-live="polite"></output>
-<button class="primary" id="deepen" disabled></button>
-</details></details>
-<div id="recent" style="margin:10px 0;font-size:12px"></div>
-<select id="project" aria-label="Project"></select>
-<select id="category" style="margin-top:6px" aria-label="Category"></select>
-<details id="auto"><summary id="autoTitle"></summary>
-<label><input style="width:auto" type="checkbox" id="online"> <strong id="onlineLabel"></strong></label>
-<p id="onlineHint"></p>
-<p id="aiHint"></p>
-<label><input style="width:auto" type="checkbox" id="enabled"> <span id="aiLabel"></span></label>
-<div class="actions"><button id="refine"></button><button id="purge"></button></div>
-<output id="aiStatus"></output></details>
-<div class="actions"><select id="phase" aria-label="Status"></select><button id="cleanup"></button></div>
-<small id="policy"></small>
-<input type="search" id="search" aria-label="Search">
-<small id="count"></small>
-<div id="notice" role="status"></div>
-<section id="list"></section>
-<details><summary id="vector"></summary>
-<strong>SiliconFlow · BAAI/bge-m3</strong>
+<section>
+<strong id="title"></strong>
+<p id="desc"></p>
+<p class="ok" id="mode"></p>
+</section>
+<section>
+<strong id="keyTitle"></strong>
 <p id="info"></p>
 <input type="password" id="key" autocomplete="off" aria-label="SiliconFlow API Key" placeholder="SiliconFlow API Key">
-<button id="save" disabled></button> <button id="clear" disabled></button>
+<p><button id="save" class="primary"></button> <button id="clear"></button></p>
 <output id="status" aria-live="polite"></output>
-</details>
+</section>
+<section>
+<button id="mineAll"></button> <output id="mineOut"></output>
+</section>
 <script src="/settings.js"></script>

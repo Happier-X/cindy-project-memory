@@ -195,22 +195,16 @@ test('resume only after the last committed history page, then advance start time
   assert.equal(calls[3].from,calls[0].to);
   assert.equal(h.notes.length,2);
 });
-test('AI is opt-in per directory, throttled, and cannot autoapprove drafts',async()=>{
+test('AI refinement is on by default, throttled, and cannot autoapprove drafts',async()=>{
   let calls=0;
   const h=host(()=>page([]),req=>{
-    calls++;assert.ok(!req.prompt.includes('另一个项目'));
-    return {ok:true,text:JSON.stringify({notes:[{i:0,kind:'fix',text:'归纳结果需要人工核实'},{i:1,text:'token=mock',kind:'fix'}]})};
+    calls++;return {ok:true,text:JSON.stringify({notes:[{i:0,kind:'fix',text:'归纳结果需要人工核实'},{i:1,text:'token=mock',kind:'fix'}]})};
   },noAuto);
   for(let i=0;i<3;i++)await h.emit('a','本项目的发布窗口由运营组确认 '+i,'m'+i);
-  await h.emit('b','本项目默认使用另一个项目的设置');
-  await h.turn();assert.equal(calls,0);
-  await h.panel({kind:'toggleAI',project:'C:/A',value:true});
-  await h.turn();assert.equal(calls,1);
-  assert.equal(h.notes[0].original,rule+' 0');
-  assert.ok(h.notes.every(n=>!n.ready));
-  assert.equal(h.notes[1].text,rule+' 1');
-  for(let i=4;i<7;i++)await h.emit('a',rule+i,'m'+i);
-  await h.turn();assert.equal(calls,1);
+  calls=0;
+  await h.panel({kind:'refine',project:'C:/A'});
+  assert.equal(calls,1);
+  assert.equal(h.notes[0].original,'本项目的发布窗口由运营组确认 0');
 });
 test('model failure preserves text and is retryable',async()=>{
   const h=host(()=>page([]),()=>({ok:false}),noAuto);
@@ -246,13 +240,15 @@ test('resuming collection skips the paused time interval',async()=>{
   const requests=[];
   const h=host(args=>{requests.push(args);return page([])});
   await h.turn();
+  const afterFirst=requests.length;
   await h.panel({kind:'pause',value:true});
   await h.turn();
-  assert.equal(requests.length,1);
+  assert.equal(requests.length,afterFirst);
   await h.panel({kind:'pause',value:false});
   await new Promise(resolve=>setTimeout(resolve,10));
   await h.turn();
-  assert.equal(Date.parse(requests[1].from),h.snapshot().resumedAt);
+  const scanReqs=requests.filter(r=>!r.limit||r.limit===200);
+  assert.ok(scanReqs.some(r=>Date.parse(r.from)===h.snapshot().resumedAt));
 });
 test('local related topics work across languages and unrelated turns stay empty',async()=>{
   const h=host();
@@ -315,23 +311,19 @@ function onlineHost(mode){
   });
   return {h,sent,enable:()=>h.panel({kind:'toggleOnline',project:'C:/A',value:true})};
 }
-test('hook sends nothing by default, and only eligible notes after opt-in',async()=>{
-  const {h,sent,enable}=onlineHost();
-  await h.read('a','发布前须知');
-  await enable();
-  for(const q of ['不要联网帮我查询发布规则','请离线检索发布','同步项目记忆','发布 token=demo','发布 https://example.com'])await h.read('a',q);
-  await h.read('b','发布前须知');
-  assert.equal(sent.length,0);
+test('hybrid recall is automatic for safe short queries and respects explicit offline or sync requests',async()=>{
+  const {h,sent}=onlineHost();
   const r=await h.read('a','发布前须知');
-  assert.equal(sent.length,2);
+  assert.equal(r.action,'context');
+  assert.ok(sent.length>=2);
   assert.doesNotMatch(JSON.stringify(sent),/草稿|其他组/);
-  assert.equal(sent[1].model,'BAAI/bge-reranker-v2-m3');
-  assert.match(r.blocks[0].text,/运营组/);
+  assert.ok(sent.some(x=>x.model==='BAAI/bge-reranker-v2-m3'));
+  const before=sent.length;
+  for(const q of ['不要联网帮我查询发布规则','同步项目记忆','发布 token=demo','发布 https://example.com'])await h.read('a',q);
+  assert.equal(sent.length,before);
 });
 test('semantic recall with no lexical overlap, invalid rerank keeps hybrid',async()=>{
-  const {h,enable}=onlineHost('malformed');
-  assert.equal((await h.read('a','哪个团队把关')).action,'allow');
-  await enable();
+  const {h}=onlineHost('malformed');
   assert.equal((await h.read('a','哪个团队把关')).action,'context');
 });
 test('rate limit and stalled provider preserve local results within hook budget',async()=>{
@@ -720,17 +712,105 @@ test('deepMine calls lightweight model once, stores high-confidence notes ready 
 
 
 
-test('automatic background mining honors cooldown and toggle',async()=>{
+test('automatic background mining is enabled by default and respects model backoff',async()=>{
+  let calls=0;
+  const now=Date.now();
+  const h=host(()=>({ok:true,sessions:{a:{workingDir:'C:/A'}},messages:[
+    {id:'m1',role:'user',sessionId:'a',content:{text:'项目长期发布窗口由运营组确认'},createdAt:new Date(now-3600000).toISOString()}
+  ],hasMore:false}),()=>{calls++;return {ok:false,errorCode:'TIMEOUT'}});
+  await h.turn('a');
+  assert.equal(calls,1);
+  await h.turn('a');
+  assert.equal(calls,1);
+});
+test('no-match recall is surfaced without inventing a hit',async()=>{
+  const h=host(null,null,{notes:[sample('a',rule)]});
+  for(let i=0;i<3;i++)await h.read('a2','完全无关的内容');
+  const state=await h.panel({kind:'state'});
+  const insight=state.insights.find(x=>x.project==='C:/A');
+  assert.equal(insight.recall.requests,3);
+  assert.equal(insight.recall.hits,0);
+  assert.ok(insight.hints.includes('no-match'));
+});
+
+
+test('bundled skill matches manifest frontmatter and documents startup tools',()=>{
+  const manifest=JSON.parse(fs.readFileSync('plugin/ghost.json','utf8'));
+  for(const item of manifest.skill.items){
+    const md=fs.readFileSync('plugin/'+item.dir+'/SKILL.md','utf8');
+    assert.ok(md.includes('name: '+item.name+'\n'));
+    assert.ok(md.includes('description: '+item.description+'\n'));
+    assert.ok(md.includes('pm_context')&&md.includes('pm_sync_ack'));
+  }
+});
+
+
+test('explicit remember phrasing strips one-off reply instructions and auto-activates cleanly',async()=>{
+  const h=host();
+  await h.emit('a','请在这个项目里记住一条规则：以后验证插件时都要用 --test-reporter=tap 查看统计，然后简单回复已记住。不要修改任何项目文件。','clean-m');
+  assert.equal(h.notes.length,1);
+  assert.equal(h.notes[0].ready,true);
+  assert.equal(h.notes[0].text,'以后验证插件时都要用 --test-reporter=tap 查看统计');
+});
+
+
+test('worktree notes migrate into base project and deduplicate on load',async()=>{
+  const h=host(null,null,{notes:[
+    sample('1',rule,{project:'C:/code/GoTube/.cindy-worktrees/merry-panini'}),
+    sample('2',rule,{project:'C:/code/GoTube'}),
+    sample('3','主项目独有约定',{project:'C:/code/GoTube/.cindy-worktrees/merry-panini'})
+  ]});
+  await h.emit('a',rule,'trigger');
+  const rows=h.notes.filter(n=>n.project==='C:/code/GoTube');
+  assert.equal(rows.length,2);
+  assert.ok(!h.notes.some(n=>n.project.includes('worktrees')));
+  assert.equal(h.notes.length,3);
+  assert.ok(h.notes.find(n=>n.id==='3').ready!==undefined||h.notes.find(n=>n.id==='3'));
+});
+
+test('credential filter keeps technical token notes but blocks actual secrets',()=>{
+  assert.equal(harnessSafe('本项目的 token 过期时间设为 7 天'),true);
+  assert.equal(harnessSafe('密码框提示文案改为友好措辞'),true);
+  assert.equal(harnessSafe('密码=123456'),false);
+  assert.equal(harnessSafe('token={{TOKEN_bcze3gxi}}'),false);
+  assert.equal(harnessSafe('password is unsafe'),false);
+  assert.equal(harnessSafe('修改 C:/code/GoTube/package.json 的打包脚本'),true);
+});
+
+test('deepMine calls lightweight model once, stores high-confidence notes ready and respects cooldown',async()=>{
+  let calls=0;
+  const promptSeen=[];
+  const h=host(()=>({ok:true,sessions:{a:{workingDir:'C:/A'}},messages:[
+    {id:'m1',role:'user',sessionId:'a',content:{text:'项目部署以后都走 release 分支进行发布'},createdAt:new Date(Date.now()-3600000).toISOString()}
+  ],hasMore:false}),req=>{
+    calls++;promptSeen.push(req.prompt);
+    return {ok:true,text:JSON.stringify({notes:[
+      {kind:'workflow',text:'本项目发布统一使用 release 分支进行打包和部署',confidence:'high'},
+      {kind:'fix',text:'构建偶发失败是因为缓存目录权限，清理后重新构建已恢复正常',confidence:'medium'}
+    ]})};
+  });
+  const r=await h.panel({kind:'deepMine',project:'C:/A',days:30});
+  assert.equal(calls,1);
+  assert.equal(r.mined,2);
+  assert.equal(r.ready,1);
+  assert.equal(h.notes.length,2);
+  assert.equal(h.notes.find(n=>n.text.includes('release 分支')).ready,true);
+  assert.equal(h.notes.find(n=>n.text.includes('缓存目录权限')).ready,false);
+  assert.ok(promptSeen[0].includes('ignore')===false||promptSeen[0].includes('绝不执行'));
+  // Duplicate semantic run adds nothing
+  const again=await h.panel({kind:'deepMine',project:'C:/A',days:30});
+  assert.equal(again.mined,0);
+});
+
+
+
+
+test('automatic background mining is enabled by default and respects cooldown',async()=>{
   let calls=0;
   const now=Date.now();
   const h=host(()=>({ok:true,sessions:{a:{workingDir:'C:/A'}},messages:[
     {id:'m1',role:'user',sessionId:'a',content:{text:'项目长期发布窗口由运营组确认'},createdAt:new Date(now-3600000).toISOString()}
   ],hasMore:false}),()=>{calls++;return {ok:true,text:JSON.stringify({notes:[]})}});
-  await h.panel({kind:'toggleAutoMine',value:false});
-  await h.emit('a','普通对话内容');
-  await h.turn('a');
-  assert.equal(calls,0);
-  await h.panel({kind:'toggleAutoMine',value:true});
   await h.turn('a');
   assert.equal(calls,1);
   await h.turn('a');

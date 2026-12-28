@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "minCindyVersion": "0.1.212",
   "id": "project-memory",
-  "version": "4.5.0",
+  "version": "4.6.0",
   "kind": "chip",
   "entry": "main.js",
   "icon": "assets/icon.png",
@@ -357,7 +357,7 @@
       "oneshot"
     ]
   },
-  "releaseNotes": "记忆中心界面精简为纯增删改查：只保留项目选择、搜索、新增、编辑保存和删除；新增与编辑自动同步到 Cindy 原生记忆，删除时同步移除原生记忆。移除了记忆中心里的统计仪表盘、诊断提示、状态筛选和挖掘按钮，备份恢复默认折叠。",
+  "releaseNotes": "全功能默认开启、去除所有开关：保存硅基流动密钥即自动启用向量混合检索与语义重排序（未配置密钥自动使用本地检索）；AI 自动整理与历史深挖默认开启（带限流、超时降级和失败退避）。插件设置页精简为只填密钥，不再有勾选开关。",
   "githubRelease": "Happier-X/cindy-project-memory",
   "skill": {
     "items": [

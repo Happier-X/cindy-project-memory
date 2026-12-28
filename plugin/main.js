@@ -506,13 +506,13 @@ async function contextFor({sessionId,text}) {
   const local=relevantNotes(text,sync?notes.filter(n=>!n.referenceOnly):notes,5);
   let chosen=local.slice(0,3);
   const query=shortQuery(text);
-  if(!sync && query && state.onlineProjects?.includes(project) && Date.now()<deadline){
+  if(!sync && query && Date.now()<deadline){
     const result=await hybrid(query,notes,project,local,deadline);
     // Respect a pause, edit or removal that raced the network.
     const [fresh,activeProject]=await Promise.all([readState(),locate(sessionId)]);
     if(fresh.paused || activeProject!==project)return {blocks:[],event};
     const available=eligibleNotes(fresh,project);
-    chosen=(fresh.onlineProjects?.includes(project)?result.chosen:chosen).filter(n=>
+    chosen=(fresh.paused?chosen:result.chosen).filter(n=>
       available.some(x=> n.id===x.id && n.text===x.text && !!x.referenceOnly===!!n.referenceOnly));
     event.mode=result.mode;
   }
@@ -773,7 +773,7 @@ async function readIncrement({project,days,sessionId,startedAt,rows:providedRows
   return {seen,added,duplicates,partial:true,full:false};
 }
 
-function opted(state,project){return !state.paused && state.aiProjects?.includes(project)}
+function opted(state,project){return !state.paused && !!project}
 async function distill(project,manual=false){
   return exclusive('ai:'+project,async()=>{
     const state=await readState();
@@ -840,7 +840,7 @@ async function deepMine({project,days=30,limit=5,sessionId,auto=false}={}) {
   const initial=await readState();
   if(initial.paused)throw Error('paused');
   const last=initial.mineRuns?.find(x=>x.project===project);
-  if(auto && (!initial.autoMineEnabled || Date.now()-(last?.time||0)<3600000))return {mined:0,skipped:'throttled'};
+  if(auto && Date.now()-(last?.time||0)<3600000)return {mined:0,skipped:'throttled'};
   const sessions=(await folders()).filter(x=>pathKey(x.workingDir)===project).slice(0,20);
   const ids=new Set(sessions.map(x=>x.id));
   if(sessionId)ids.add(sessionId);
@@ -913,7 +913,7 @@ async function deepMine({project,days=30,limit=5,sessionId,auto=false}={}) {
 }
 let mineRotationBusy=false;
 function autoMineDue(state,project,now=Date.now()){
-  if(state.autoMineEnabled===false||state.paused)return false;
+  if(state.paused)return false;
   const runs=(state.mineRuns||[]).filter(x=>x.project===project&&x.status==='done');
   const lastProject=runs[0]?.time||0;
   const lastGlobal=Math.max(0,...(state.mineRuns||[]).map(x=>x.time||0));
@@ -924,7 +924,7 @@ async function rotateAutoMine(){
   mineRotationBusy=true;
   try{
     const state=await readState();
-    if(state.autoMineEnabled===false||state.paused)return;
+    if(state.paused)return;
     const now=Date.now();
     const lastGlobal=Math.max(0,...(state.mineRuns||[]).map(x=>x.time||0));
     if(now-lastGlobal<1800000)return;
@@ -949,7 +949,7 @@ async function turnEnd(data){
     if(opted(initial,project))try{await distill(project)}catch{}
     try{await syncNativeDirect(project)}catch{}
   }
-  try{await rotateAutoMine()}catch{}
+  if(project&&autoMineDue(initial,project))try{await deepMine({project,days:30,limit:5,auto:true})}catch{}
 }
 // A preview is never written to disk. Re-read the same bounded page when
 // the user submits, matching both the source id and the exact displayed text.
@@ -1458,7 +1458,7 @@ cindy.onHostMessage(async function (msg) {
       result={matched,storage:disk?.ok===true,webCrypto:!!globalThis.crypto?.subtle,paused:!!state.paused,
         ...Object.fromEntries(['draft','approved','conflict','expired','archived'].map(k=>
           [k==='draft'?'drafts':k==='conflict'?'conflicts':k,matched?notes.filter(n=>n.status===k).length:null])),
-        aiEnabled:matched&&!!opted(state,project),onlineEnabled:matched&&!!state.onlineProjects?.includes(project)};
+        aiEnabled:matched&&!!opted(state,project),onlineEnabled:matched};
     } catch { result={error:'status_unavailable'}; }
   } else if (msg.tool==='review_history') {
     try {result=await reviewDrafts(msg.args);} catch(e){result={error:e.message};}

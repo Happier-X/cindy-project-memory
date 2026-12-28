@@ -746,3 +746,72 @@ test('no-match recall is surfaced without inventing a hit',async()=>{
   assert.equal(insight.recall.hits,0);
   assert.ok(insight.hints.includes('no-match'));
 });
+
+
+test('native filename binding survives edits and supersedes without duplicate native files',async()=>{
+  const h=host();
+  await h.emit('a','本项目默认使用 npm 安装依赖','r1');
+  const first=h.notes[0];
+  const ack=await h.call('pm_sync_ack',{session_context:{session_id:'a',workdir:'C:/A',workdir_is_local:true},items:[{id:first.id,text:first.text,filename:'project_package-manager.md'}]});
+  assert.equal(ack.updated,1);
+  assert.equal(h.notes[0].nativeFile,'project_package-manager.md');
+  // Edit text directly -> same nativeFile kept, needsNativeUpdate marked
+  await h.edit(h.notes[0],{text:'本项目默认使用 pnpm 安装依赖'});
+  assert.equal(h.notes[0].nativeFile,'project_package-manager.md');
+  assert.equal(h.notes[0].needsNativeUpdate,true);
+  let ctx=await h.call('pm_context',{session_context:{session_id:'a',workdir:'C:/A',workdir_is_local:true}});
+  assert.equal(ctx.notes[0].nativeFile,'project_package-manager.md');
+  assert.equal(ctx.notes[0].needsUpdate,true);
+  assert.equal(ctx.notes[0].suggestedSlug,'package-manager');
+
+  // New superseding note inherits native binding so old file gets updated instead of a twin
+  await h.emit('a','本项目默认使用 yarn 安装依赖','r2');
+  const newer=h.notes[1];
+  assert.equal(h.notes[0].superseded,true);
+  assert.equal(newer.nativeFile,'project_package-manager.md');
+  ctx=await h.call('pm_context',{session_context:{session_id:'a',workdir:'C:/A',workdir_is_local:true}});
+  // Inherited file belongs to active note, so staleNative must NOT delete it
+  assert.equal(ctx.staleNative.length,0);
+  assert.equal(ctx.notes[0].nativeFile,'project_package-manager.md');
+});
+
+test('staleNative excludes files still referenced by active notes, and pm_sync_ack rejects bad filenames',async()=>{
+  const h=host(null,null,{notes:[
+    sample('a',rule,{nativeFile:'project_old-file.md'}),
+    {project:'C:/A',id:'old',text:'旧规则',ready:false,superseded:true,nativeFile:'project_obsolete.md',time:1},
+    {project:'C:/A',id:'old2',text:'更旧规则',ready:false,superseded:true,nativeFile:'project_active-file.md',time:1},
+    sample('b','现行规则',{nativeFile:'project_active-file.md'})
+  ]});
+  const ctx=await h.call('pm_context',{session_context:{session_id:'a',workdir:'C:/A',workdir_is_local:true}});
+  assert.equal(ctx.staleNative.map(x=>x.filename).join(','),'project_obsolete.md');
+  const ack=await h.call('pm_sync_ack',{session_context:{session_id:'a',workdir:'C:/A',workdir_is_local:true},items:[{id:'a',text:rule,filename:'../evil.md'},{id:'a',text:rule}]});
+  assert.equal(ack.updated,1);
+});
+
+test('auto mining model failure triggers backoff and daily cap while local fallback still runs',async()=>{
+  let calls=0;
+  const h=host(()=>({ok:true,sessions:{a:{workingDir:'C:/A'}},messages:[
+    {id:'m1',role:'user',sessionId:'a',content:{text:'本项目以后发布都必须经过 GitHub Release 发布'},createdAt:new Date(Date.now()-3600000).toISOString()}
+  ],hasMore:false}),()=>{calls++;return {ok:false,errorCode:'TIMEOUT'}});
+  await h.panel({kind:'toggleAutoMine',value:true});
+  // First turn: model attempted (1 call), times out, local fallback adds the durable rule
+  await h.turn('a');
+  assert.equal(calls,1);
+  assert.ok(h.notes.length>=1);
+  assert.equal(h.notes[0].ready,true);
+  // Second turn within 2h backoff: model must NOT be called again
+  await h.turn('a');
+  assert.equal(calls,1);
+  // Reset cooldowns manually via snapshot to simulate next day > 24h backoff after 3 failures:
+  let s=h.snapshot();
+  // simulate consecutive failures = 3 two hours ago
+  s.mineRuns[0].consecutiveFails=3;
+  s.mineRuns[0].time=Date.now()-2*3600000;
+  // force persistence via panel state? Simulate via fresh host with preloaded state:
+  const h2=host(()=>({ok:true,sessions:{a:{workingDir:'C:/A'}},messages:[],hasMore:false}),()=>{calls++;return {ok:false,errorCode:'TIMEOUT'}},
+    {autoMineEnabled:true,mineRuns:[{project:'C:/A',time:Date.now()-1000,usedModel:true,modelFailed:true,consecutiveFails:3,attemptDay:new Date().toISOString().slice(0,10)}]});
+  await h2.panel({kind:'toggleAutoMine',value:true});
+  await h2.turn('a');
+  // 24h backoff active after 3 fails, so no new model call
+  assert.equal(calls,1);
+});

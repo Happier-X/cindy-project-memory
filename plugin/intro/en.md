@@ -1,3 +1,5 @@
+v4.4 syncs approved notes directly into Cindy native project memory through a background worker, without plugin selection or relying on AI tool calls. It binds native filenames for in-place updates and adds daily caps and backoff to automatic history mining.
+
 v4.3 merges .cindy-worktrees sessions into their base project, fixes paths being misclassified as secrets, and enables throttled automatic history mining via Cindy lightweight model with a local rule fallback. You can turn off auto mining in settings or run it per project in Memory Center.
 
 v4.2 enables hands-free sync by default: explicit user rules and verified fixes take effect automatically, and newer rules on the same topic supersede older ones. A bundled skill and startup tools sync approved notes into Cindy native memory across local tasks without selecting the plugin or clicking approve. You can turn off auto-approval in settings and review synced or superseded items in Memory Center.

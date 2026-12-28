@@ -1,5 +1,5 @@
 const test = require('node:test');
-const assert = require('node:assert/strict');
+const assert = require('node:assert/strict'), fs = require('node:fs');
 const vm = require('node:vm');
 const source = require('node:fs').readFileSync('plugin/main.js','utf8');
 const manifest = require('./plugin/ghost.json');
@@ -71,7 +71,9 @@ test('task-scoped native workflow and limited subscription',()=>{
   for (const name of ['memory_search','memory_read','plan_memory','memory_write'])
     assert.ok(rule.text.includes(name));
   assert.equal(manifest.fs,true);
-  assert.ok(!('node' in manifest));
+  assert.equal(manifest.node.protocol,'json-rpc-stdio');
+  assert.equal(manifest.node.lifecycle,'on-demand');
+  assert.ok(fs.existsSync(require('path').join(__dirname,'plugin',manifest.node.entry)));
 });
 
 async function simulate(saved,response,query='上线') {

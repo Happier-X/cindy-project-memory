@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "minCindyVersion": "0.1.212",
   "id": "project-memory",
-  "version": "4.3.0",
+  "version": "4.4.0",
   "kind": "chip",
   "entry": "main.js",
   "icon": "assets/icon.png",
@@ -231,7 +231,7 @@
       "name": "pm_sync_ack",
       "exposure": "startup",
       "approval": "auto",
-      "description": "原生项目记忆写入成功后回执确认，保留备忘继续参与召回，避免重复同步。",
+      "description": "原生项目记忆写入成功后回执确认并绑定原生文件名，同主题后续更新写入同一文件。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -258,6 +258,10 @@
                 "text": {
                   "type": "string",
                   "maxLength": 240
+                },
+                "filename": {
+                  "type": "string",
+                  "pattern": "^project_[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                 }
               }
             }
@@ -281,6 +285,17 @@
             ]
           }
         }
+      }
+    },
+    {
+      "name": "pm_sync_now",
+      "exposure": "startup",
+      "approval": "auto",
+      "description": "立即将当前项目已就绪的项目备忘同步到 Cindy 原生项目记忆，并原地更新已绑定的旧条目。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
       }
     }
   ],
@@ -342,15 +357,21 @@
       "oneshot"
     ]
   },
-  "releaseNotes": "存量记忆深挖与项目归并：自动识别 .cindy-worktrees 工作树归属主项目；放宽技术经验提取并修正路径误杀密钥问题；默认开启低频智能深挖（使用 Cindy 快速通道模型），自动从历史对话提炼高置信项目经验并生效，可一键关闭；记忆中心支持手动深挖。",
+  "releaseNotes": "真无感原生同步：新增后台 Node 工作进程直接写入 Cindy 原生项目记忆（.md 与索引），无需 AI 调用插件工具或勾选插件；同步回执自动绑定原生文件名，同主题或编辑后的规则原地更新同一文件；自动历史深挖增加每日上限和连续失败退避。",
   "githubRelease": "Happier-X/cindy-project-memory",
   "skill": {
     "items": [
       {
         "dir": "skills/project-memory",
         "name": "project-memory",
-        "description": "自动收集、同步和召回当前项目的长期约定、技术决策与踩坑经验，无需手动配置。当在本机项目目录中进行开发、修改代码、部署、排查问题或需要了解项目背景与既往约定时使用。"
+        "description": "自动同步和召回当前项目的长期约定、技术决策与踩坑经验，插件已在后台自动写入原生记忆。当用户提到项目约定、历史决策、既往踩坑经验，或在项目中开始新工作时使用。"
       }
     ]
+  },
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "idleTimeoutSeconds": 120
   }
 }

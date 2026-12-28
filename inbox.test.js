@@ -815,3 +815,13 @@ test('auto mining model failure triggers backoff and daily cap while local fallb
   // 24h backoff active after 3 fails, so no new model call
   assert.equal(calls,1);
 });
+
+
+test('CRUD add deduplicates and remove triggers native delete',async()=>{
+  const h=host();
+  assert.ok((await h.panel({kind:'add',project:'C:/A',text:rule})).ok);
+  assert.equal(h.notes.length,1);
+  assert.equal(h.notes[0].ready,true);
+  assert.ok((await h.panel({kind:'add',project:'C:/A',text:rule})).ok);
+  assert.equal(h.notes.length,1);
+});

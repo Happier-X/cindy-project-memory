@@ -1202,7 +1202,15 @@ async function panelAction(data) {
   if(data.kind==='folders')return {paths:[...new Set((await folders()).map(row=>pathKey(row.workingDir)))]};
   if(data.kind==='scan')return scan(data);
   if(data.kind==='deepMine')return deepMine({project:data.project,days:[7,30,90].includes(data.days)?data.days:30,limit:6,auto:false});
-  await mutate(state=>edit(state,data));
+  const bag={};
+  await mutate(state=>{edit(state,data);bag.file=data._deletedFile;return true;});
+  if(typeof cindy.node?.request==='function'){
+    if(bag.file){
+      await cindy.node.request({method:'delete-native',params:{project:data.project,filename:bag.file},timeoutMs:15000}).catch(()=>{});
+    }else if(data.kind==='add'||data.kind==='save'){
+      await syncNativeDirect(data.project).catch(()=>{});
+    }
+  }
   return {};
 }
 
@@ -1230,6 +1238,21 @@ async function reviewDrafts({session_context:ctx,changes=[],offset=0}) {
 }
 
 function edit(state,op) {
+  if (op.kind==='add') {
+    if(!op.project||pathKey(op.project)!==op.project||!safeNote(op.text))throw Error('unsafe');
+    const text=op.text.trim();
+    const dup=state.notes.find(n=>n.project===op.project&&!n.archived&&!n.superseded&&signature(n.text)===signature(text));
+    if(dup){
+      Object.assign(dup,{ready:true,referenceOnly:false,archived:false,edited:true,editedAt:Date.now(),revision:(dup.revision||0)+1});
+      delete dup.needsNativeUpdate;
+      if(text!==dup.text)delete dup.syncedAt;
+      dup.text=text;
+      return;
+    }
+    state.notes.unshift({project:op.project,id:'user-'+crypto.randomUUID(),text,kind:'workflow',time:Date.now(),
+      ready:true,referenceOnly:false,edited:true,source:'manual',revision:0});
+    return;
+  }
   if (op.kind==='pause') {
     if(state.paused&&!op.value){
       state.resumedAt=Date.now();
@@ -1252,7 +1275,7 @@ function edit(state,op) {
   }
   const index=state.notes.findIndex(n=>(n.revision||0)===(op.revision||0) && n.project===op.project && n.id===op.id && n.text===op.before && n.ready===op.ready && !!n.referenceOnly===!!op.beforeReference);
   if (index<0) throw Error('stale');
-  if (op.kind==='remove') {state.notes.splice(index,1);return;}
+  if (op.kind==='remove') {const [removed]=state.notes.splice(index,1);if(removed?.nativeFile&&!state.notes.some(x=>x.project===op.project&&x.ready&&!x.superseded&&x.nativeFile===removed.nativeFile))op._deletedFile=removed.nativeFile;return;}
   const n=state.notes[index],revision=(n.revision||0)+1;
   if(op.kind==='restore'&&n.archived){
     Object.assign(n,{archived:false,superseded:false,supersededBy:undefined,ready:false,referenceOnly:false,edited:true,revision,expiresAt:0});
@@ -1263,7 +1286,7 @@ function edit(state,op) {
     return;
   }
   if(n.archived)throw Error('stale');
-  if(op.kind==='archive'){Object.assign(n,{archived:true,revision});return}
+  if(op.kind==='archive'){Object.assign(n,{archived:true,revision});if(n.nativeFile&&!state.notes.some((x,i)=>i!==index&&x.project===op.project&&x.ready&&!x.superseded&&!x.archived&&x.nativeFile===n.nativeFile))op._deletedFile=n.nativeFile;return}
   if (op.kind!=='save' || !safeNote(op.text)) throw Error('unsafe');
   if (state.notes.some((n,i)=>i!==index && n.project===op.project && signature(n.text)===signature(op.text))) throw Error('duplicate');
   const priority=op.priority??n.priority??'auto';

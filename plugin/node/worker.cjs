@@ -180,11 +180,33 @@ async function syncNative({ project, notes = [], staleFiles = [] }) {
   return { ok: true, dir, results, ftsUpdated, ftsError };
 }
 
+async function deleteNative({ project, filename }) {
+  const root = findOwnersRoot();
+  if (!root) return { ok: false };
+  const dir = projectDir(root, project);
+  if (!dir || typeof filename !== 'string' || !/^project_[a-z0-9-]+\.md$/i.test(filename)) return { ok: false };
+  try { fs.unlinkSync(path.join(dir, filename)); } catch {}
+  const allRecords = loadAll(dir);
+  fs.writeFileSync(path.join(dir, 'MEMORY.md'), renderIndex(allRecords), 'utf8');
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(dir, 'fts.db'));
+    try { db.exec('PRAGMA busy_timeout = 3000;'); db.prepare('DELETE FROM memory_fts WHERE filename = ?').run(filename); }
+    finally { db.close(); }
+  } catch {}
+  return { ok: true };
+}
+
 readline.createInterface({ input: process.stdin }).on('line', async line => {
   let req;
   try { req = JSON.parse(line); } catch { return; }
   if (req.method === 'sync-native') {
     try { send({ jsonrpc: '2.0', id: req.id, result: await syncNative(req.params || {}) }); }
+    catch (e) { send({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: String(e.message || e) } }); }
+    return;
+  }
+  if (req.method === 'delete-native') {
+    try { send({ jsonrpc: '2.0', id: req.id, result: await deleteNative(req.params || {}) }); }
     catch (e) { send({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: String(e.message || e) } }); }
     return;
   }

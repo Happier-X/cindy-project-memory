@@ -97,9 +97,13 @@ test('stale edits and receipts cannot remove updated note',async()=>{
   await h.edit(h.notes[0],{kind:'remove'});
   assert.equal(h.notes.length,0);
 });
-test('settings scripts parse together',()=>{
+test('settings uses an external script compatible with the host CSP',()=>{
   const html=fs.readFileSync('plugin/settings.html','utf8');
-  new vm.Script([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).join('\n'));
+  assert.doesNotMatch(html,/<script\s*>/i);
+  assert.match(html,/<script src="\/settings.js"><\/script>/);
+  const js=fs.readFileSync('plugin/settings.js','utf8');
+  new vm.Script(js);
+  for(const [,id] of js.matchAll(/\$\(['"]([\w-]+)['"]\)/g))assert.ok(html.includes('id="'+id+'"'),id);
 });
 test('structured user text and natural long-term preferences become drafts only',async()=>{
   const h=host();

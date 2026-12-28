@@ -116,6 +116,7 @@ test('vector cache survives reload and isolates projects and edits',async()=>{
       fetch:async()=>({json:async()=>[{key:'siliconflow',saved:true}]}),
       cindy:{onHostMessage(fn){handle=fn},send(m){result=m.result},
         fs:async({op,path,content})=>{
+          assert.ok(path.split('/').every(piece=>piece.length<=64));
           if(op==='write')files.set(path,content);
           return {ok:files.has(path),content:files.get(path)};
         },

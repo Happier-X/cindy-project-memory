@@ -79,8 +79,12 @@ async function digest(text){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
 }
+async function cachePath(project){
+  const hash=await digest(project);
+  return 'vectors/'+hash.slice(0,32)+'/'+hash.slice(32)+'.json';
+}
 async function cachedBatch(project,model,items){
-  const path='vectors-'+await digest(project)+'.json';
+  const path=await cachePath(project);
   const keys=await Promise.all(items.map(x=>digest(JSON.stringify([project,model,x.filename,x.description]))));
   let entries=[];
   try{
@@ -112,8 +116,8 @@ async function recall({query,items,...rest},callId,ctx) {
     const keys=await (await fetch('/secrets')).json();
     if (!keys.some(x=>x.key==='siliconflow' && x.saved===true)) return local('disabled');
     const project=ctx?.workdir_is_local && !ctx.device_id && pathKey(ctx.workdir);
-    let batch;
-    if(project)try{batch=await cachedBatch(project,model,items)}catch{}
+    let batch,cacheError=project?undefined:'no_project';
+    if(project)try{batch=await cachedBatch(project,model,items)}catch(e){cacheError='load_'+e.name}
     const vectors=batch?.vectors||items.map(()=>null);
     const missing=items.filter((_,i)=>!vectors[i]);
     const input=[query,...missing.map(x=>x.description)];
@@ -129,13 +133,13 @@ async function recall({query,items,...rest},callId,ctx) {
     let pos=1;
     const all=vectors.map(v=>v||data[pos++].embedding);
     if(batch && vectors.some(v=>v && v.length!==data[0].embedding?.length)){
-      await file('write','vectors-'+await digest(project)+'.json','{}');
+      await file('write',await cachePath(project),'{}');
       return local('vector_dimension_changed');
     }
     const hits=rank(query,items,[data[0].embedding,...all]);
     let saved=false;
-    if(batch && missing.length)try{saved=await batch.save(all)}catch{}
-    return {mode:'hybrid',model,hits,cached:items.length-missing.length,saved};
+    if(batch && missing.length)try{saved=await batch.save(all);if(!saved)cacheError='write_failed'}catch(e){cacheError='save_'+e.name}
+    return {mode:'hybrid',model,hits,cached:items.length-missing.length,saved,...(cacheError?{cacheError}:{})};
   } catch { return local('embedding_unavailable'); }
 }
 
@@ -431,6 +435,14 @@ async function turnEnd(data){
   await distill(project);
 }
 async function panelAction(data) {
+  if(data.kind==='testAI'){
+    const r=await cindy.send({type:'cindy-request',kind:'oneshot_text',expectJson:true,maxTokens:1200,
+      prompt:'测试结构化归纳。只输出 JSON 对象，字段 notes 为数组，含一项 i 为 0、kind 为 workflow、text 为简短中文摘要。样例：发布前必须完成版本号检查。'});
+    if(!r?.ok)return {tested:false,code:/没有可用的快速通道模型|快速通道各候选均失败/.test(r?.message)?'NO_CANDIDATE':(/^[A-Z_]{2,45}$/.test(r?.errorCode)?r.errorCode:'ERROR')};
+    const n=JSON.parse(r.text).notes?.[0];
+    if(!n || n.i!==0 || n.kind!=='workflow'||!safeNote(n.text))throw Error('model');
+    return {tested:true};
+  }
   if(data.kind==='state'){
     const state=await readState();
     const progressPaths=[...new Set((state.progress||[]).map(p=>JSON.parse(p.key)[0]))];
@@ -441,7 +453,7 @@ async function panelAction(data) {
     if(!project||pathKey(project)!==project)throw Error('scope');
     if(data.kind==='refine')return distill(project,true);
     if(data.kind==='clearCache'){
-      const path='vectors-'+await digest(project)+'.json';
+      const path=await cachePath(project);
       if(!(await file('write',path,'{}')).ok)throw Error('write');
       return {};
     }
@@ -548,7 +560,7 @@ cindy.onHostMessage(async function (msg) {
       const matched=!!project && await locate(ctx.session_id)===project;
       const notes=matched?state.notes.filter(n=>n.project===project):[];
       const disk=await cindy.fs({op:'list',root:'data'});
-      result={matched,storage:disk?.ok===true,paused:!!state.paused,
+      result={matched,storage:disk?.ok===true,webCrypto:!!globalThis.crypto?.subtle,paused:!!state.paused,
         drafts:matched?notes.filter(n=>!n.ready).length:null,
         approved:matched?notes.filter(n=>n.ready).length:null,
         aiEnabled:matched&&!!opted(state,project)};

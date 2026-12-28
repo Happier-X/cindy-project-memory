@@ -1,3 +1,5 @@
+In Review earlier conversations, open Extract lessons from selected messages to preview locally. Only when you submit, up to six checked excerpts are sent to the Cindy model, which may use cloud services and quota. Verify the resulting drafts. Unrelated turns no longer include the most recent note by default.
+
 Installation enables local message and turn events even for tasks that have not selected this plugin. The plugin extracts rules from user messages and incrementally checks user and AI text after completed turns. Drafts and progress stay in private plugin files, separate from native memory. Pause in plugin details.
 
 Start with Review earlier conversations. Choose a folder and 7, 30 or 90 days. Extract drafts, verify the source and approve useful notes. A repeat scan resumes previous progress.

@@ -19,6 +19,10 @@ small,summary{font-size:13px}small{opacity:.8}summary{cursor:pointer;font-weight
 .actions small{margin-right:auto}details{border-top:1px solid #8884;margin-top:18px;padding:12px 0}
 #notice{color:light-dark(#964015,#ffb980)}
 #search{margin:8px 0}#list{max-height:360px;overflow:auto}
+#snippets{max-height:310px;overflow:auto;overflow-wrap:anywhere}
+#snippets label{display:block;border-bottom:1px solid #8884;padding:10px 4px}
+#snippets input{width:auto;margin:0 8px 0 0}
+#snippets span{display:block;white-space:pre-wrap}
 </style>
 <header><strong id="title"></strong><button id="refresh"></button><button id="pause"></button></header>
 <p id="hint"></p>
@@ -26,7 +30,13 @@ small,summary{font-size:13px}small{opacity:.8}summary{cursor:pointer;font-weight
 <details id="archive"><summary id="archiveTitle"></summary>
 <p id="archiveHint"></p><select id="folder" aria-label="Project history"></select>
 <div class="actions" style="margin-top:8px"><select style="width:auto" id="days" aria-label="Days"></select><button id="scan" class="primary" disabled></button><button id="loadFolders"></button></div>
-<output id="report" aria-live="polite"></output></details>
+<output id="report" aria-live="polite"></output>
+<details id="deep"><summary id="deepTitle"></summary>
+<p id="deepHint"></p>
+<div class="actions"><button id="preview"></button><button id="older" disabled></button></div>
+<section id="snippets"></section><output id="progress" aria-live="polite"></output>
+<button class="primary" id="deepen" disabled></button>
+</details></details>
 <div id="recent" style="margin:10px 0;font-size:12px"></div>
 <select id="project" aria-label="Project"></select>
 <select id="category" style="margin-top:6px" aria-label="Category"></select>

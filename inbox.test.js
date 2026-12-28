@@ -41,7 +41,7 @@ function host(history,model,legacy={}){
       }}});return reply.result
     },
     emit:(sessionId,content,messageId='m',role='user')=>handler({type:'event',name:'did-message-created',data:{sessionId,role,content,messageId}}),
-    async read(sessionId){reply=null;await handler({type:'event',name:'will-compose-context',hookId:'h',data:{sessionId,text:'发布窗口'}});return reply},
+    async read(sessionId,text='发布窗口'){reply=null;await handler({type:'event',name:'will-compose-context',hookId:'h',data:{sessionId,text}});return reply},
     async edit(n={},op={}){await bus.onmessage({data:{request:Math.random(),...n,kind:'save',approve:true,before:n.text,...op}});return reply},
     async finish(n,session_id,workdir){await handler({type:'tool-call',tool:'finish_sync',args:{id:n.id,text:n.text,
       session_context:{session_id,workdir,workdir_is_local:true,workdir_is_read_only:false}}});return reply.result.removed}
@@ -249,4 +249,50 @@ test('resuming collection skips the paused time interval',async()=>{
   await new Promise(resolve=>setTimeout(resolve,10));
   await h.turn();
   assert.equal(Date.parse(requests[1].from),h.snapshot().resumedAt);
+});
+test('local related topics work across languages and unrelated turns stay empty',async()=>{
+  const h=host();
+  await h.emit('a',rule);
+  await h.edit(h.notes[0]);
+  for(const query of ['上线前联系谁','release checklist','部署前找谁確認']){
+    assert.equal((await h.read('a2',query)).action,'context');
+  }
+  for(const query of ['请优化一下本项目的界面配色','不要读取历史，发布计划','Hello','修复启动闪退']){
+    assert.equal((await h.read('a2',query)).action,'allow');
+  }
+  assert.equal((await h.read('a2','同步项目记忆')).action,'context');
+  assert.equal((await h.read('b','release checklist')).action,'allow');
+});
+const preview={kind:'preview',project:'C:/A',days:30};
+test('preview stays local; only selected text goes to model; only drafts persist',async()=>{
+  const rows=[['x','动画很耗电，滑动时改用静态图后不再卡顿。','assistant'],
+    ['y','这是用户没有选择的第二条消息'],['z','不要记录这段测试会话的内容'],
+    ['s','演示的密码是12345678，请保密'],['w','另一个目录的记录不能混入','user','b']];
+  const calls=[];
+  const h=host(()=>page(rows),req=>{
+    calls.push(req.prompt);
+    return {ok:true,text:JSON.stringify({notes:[{i:0,text:'滑动卡顿时可用静态图替代动画',kind:'fix'},
+      {i:0,text:'重复结果不得采纳',kind:'decision'}]})};
+  });
+  const p=await h.panel(preview);
+  assert.equal(p.items.length,2);
+  assert.equal(calls.length,0);
+  assert.equal(h.files.size,0);
+  const op={...preview,kind:'deepen',until:p.until,picks:[p.items[0]]};
+  assert.equal((await h.panel(op)).added,1);
+  assert.ok(calls[0].includes(rows[0][1]));
+  assert.ok(!calls[0].includes(rows[1][1]));
+  assert.equal(h.notes[0].ready,false);
+  assert.equal(h.notes[0].source,'assistant');
+  assert.equal((await h.panel(op)).added,0);
+  assert.ok([...h.files.values()].every(x=>!x.includes(rows[0][1])));
+});
+test('changed, expired, oversized or wrong-project selections never reach model',async()=>{
+  let calls=0;
+  const h=host(()=>page([['x','文字足够长的示例记录仅用于测试']]),()=>{calls++});
+  const p=await h.panel(preview);
+  const op={...preview,kind:'deepen',until:p.until,picks:p.items};
+  for(const patch of [{picks:[{...p.items[0],text:'篡改内容'}]},{until:Date.now()-3600000},
+    {picks:Array(7).fill(p.items[0])},{project:'C:/B'},{picks:[]}])assert.ok((await h.panel({...op,...patch})).error);
+  assert.equal(calls,0);
 });

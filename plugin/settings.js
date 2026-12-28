@@ -124,7 +124,7 @@ function draw(){
     button(t('确认同步','Approve'),()=>send({...op,kind:'save',text:area.value,approve:true}),true);
     if(n.source){
       const info=document.createElement('small');
-      info.textContent=[labels[n.kind],n.source==='user'?t('用户','User'):t('AI · 待核实','AI · verify'),new Date(n.time).toLocaleDateString()].join(' · ');
+      info.textContent=(n.deep?t('片段归纳 · ','Extract · '):'')+[labels[n.kind],n.source==='user'?t('用户','User'):t('AI · 待核实','AI · verify'),new Date(n.time).toLocaleDateString()].join(' · ');
       card.append(info);
     }
     if(n.original){
@@ -154,13 +154,84 @@ async function send(op){
     const wake=await fetch('/wake');if(!wake.ok)throw Error();
     const result=await new Promise((resolve,reject)=>{
       const repeat=setInterval(()=>bus.postMessage({...op,request}),350);
-      const timer=setTimeout(()=>{clearInterval(repeat);bus.removeEventListener('message',listener);reject()},['scan','refine','testAI'].includes(op.kind)?90000:10000);
+      const timer=setTimeout(()=>{clearInterval(repeat);bus.removeEventListener('message',listener);reject()},['scan','refine','testAI','preview','deepen'].includes(op.kind)?90000:10000);
       function listener(e){if(e.data.reply===request){clearInterval(repeat);clearTimeout(timer);bus.removeEventListener('message',listener);resolve(e.data)}}
       bus.addEventListener('message',listener);bus.postMessage({...op,request});
     });
-    if(result.ok){if(!['folders','state'].includes(op.kind))await refresh();return result;}
+    if(result.ok){if(!['folders','state','preview'].includes(op.kind))await refresh();return result;}
     else $('notice').textContent=({model:t('模型暂不可用，原文保留','Model unavailable. Originals kept.'),paused:t('请先恢复收集','Resume collection first'),history:t('未能读取历史','History unavailable'),scope:t('项目目录不可用','Project unavailable'),unsafe:t('请检查敏感内容、长度和换行','Check sensitivity, length and line breaks'),duplicate:t('已有相同备忘','Duplicate note'),full:t('空间已满','Storage full')})[result.error]||t('内容已变化，请刷新','Content changed. Please refresh.');
   }catch{$('notice').textContent=t('未收到确认，请刷新核对','No confirmation. Refresh to verify.')}
 }
 $('pause').onclick=()=>send({kind:'pause',value:!state.paused});
 $('refresh').onclick=refresh;$('project').onchange=draw;$('search').oninput=draw;refresh();
+$('deepTitle').textContent=t('从历史片段提炼经验','Extract lessons from selected messages');
+$('deepHint').textContent=t('沿用上方目录和时间范围。预览仅在本地进行，每页最多 30 条，部分敏感或过长内容会被过滤。请检查后勾选最多 6 条。点击提炼会把勾选的正文交给 Cindy 轻量模型，可能使用云端和模型额度。仅保存待确认摘要。','Uses the folder and period above. Local preview covers up to 30 messages per page and filters some sensitive or long text. Check up to six excerpts. Extraction sends checked text to the Cindy model, potentially using cloud processing and quota. Only drafts are saved.');
+$('preview').textContent=t('本地预览','Preview locally');
+$('older').textContent=t('更早记录','Older');
+let batch=null,epoch=0;
+function resetPreview(){
+  ++epoch;batch=null;
+  $('snippets').replaceChildren();
+  $('progress').textContent='';
+  $('older').disabled=true;
+  selection();
+}
+function selection(){
+  const chosen=[...$('snippets').querySelectorAll('input:checked')];
+  $('deepen').textContent=t('发送并提炼','Send and extract')+' ('+chosen.length+'/6)';
+  $('deepen').disabled=!chosen.length || chosen.length>6;
+  return chosen.map(box=>batch.items[Number(box.value)]);
+}
+function busy(flag){
+  for(const id of ['folder','days','loadFolders','preview','older','deepen','scan'])$(id).disabled=flag;
+  if(!flag){
+    $('older').disabled=!batch?.next;
+    $('scan').disabled=!$('folder').value;
+    selection();
+  }
+}
+async function preview(older){
+  const project=$('folder').value;
+  if(!project){$('progress').textContent=t('请先选择项目目录','Choose a project first');return}
+  const cursor=older?batch?.next:null,until=older?batch?.until:undefined;
+  resetPreview();busy(true);
+  const token=epoch,days=Number($('days').value);
+  $('progress').textContent=t('读取中…','Reading…');
+  try{
+    const data=await send({kind:'preview',project,days,cursor,until});
+    if(token!==epoch)return;
+    if(!data){$('progress').textContent=t('读取失败，请重新预览','Could not read. Preview again.');return}
+    batch={project,days,cursor,until:data.until,items:data.items,next:data.next};
+    for(const [index,item] of data.items.entries()){
+      const row=document.createElement('label'),box=document.createElement('input'),body=document.createElement('span');
+      box.type='checkbox';box.value=index;box.onchange=selection;
+      body.textContent=item.text;
+      row.append(box,(item.role==='user'?t('用户','User'):'AI')+' · '+new Date(item.time).toLocaleString(),body);
+      $('snippets').append(row);
+    }
+    $('progress').textContent=t('本页可选 ','Available ')+data.items.length;
+  }finally{busy(false)}
+}
+$('preview').onclick=()=>preview(false);
+$('older').onclick=()=>preview(true);
+$('deepen').onclick=async()=>{
+  const picks=selection();
+  if(!batch||!picks.length||picks.length>6)return;
+  const {project,days,cursor,until}=batch;
+  busy(true);
+  const token=epoch;
+  $('progress').textContent=t('提炼中…','Extracting…');
+  for(const el of $('snippets').querySelectorAll('input'))el.disabled=true;
+  try{
+    const r=await send({kind:'deepen',project,days,until,cursor,picks});
+    if(token!==epoch)return;
+    resetPreview();
+    if(!r){$('progress').textContent=t('未确认完成，请刷新并重新预览。','Refresh and preview again.');return}
+    if(r.added){$('project').value=project;$('category').value='';$('search').value='';draw()}
+    $('progress').textContent=t('新增待确认草稿 ','New drafts ')+r.added;
+  }finally{busy(false)}
+};
+for(const id of ['folder','days'])$(id).addEventListener('change',resetPreview);
+$('loadFolders').addEventListener('click',resetPreview);
+for(const id of ['archive','deep'])$(id).addEventListener('toggle',()=>{if(!$(id).open)resetPreview()});
+resetPreview();

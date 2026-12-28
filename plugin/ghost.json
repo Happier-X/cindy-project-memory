@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "minCindyVersion": "0.1.212",
   "id": "project-memory",
-  "version": "3.1.1",
+  "version": "3.2.0",
   "kind": "chip",
   "entry": "main.js",
   "icon": "assets/icon.png",
@@ -260,6 +260,6 @@
       "oneshot"
     ]
   },
-  "releaseNotes": "修复设置页脚本无法运行、向量缓存路径过长导致写入失败的问题。增加轻量模型样例测试。",
+  "releaseNotes": "新增历史片段本地预览，勾选后可用 Cindy 轻量模型提炼待确认经验。按常见开发同义词召回，过滤无关备忘。",
   "githubRelease": "Happier-X/cindy-project-memory"
 }

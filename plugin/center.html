@@ -1,0 +1,31 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project Memory</title>
+<style>
+:root{color-scheme:light dark;font:14px/1.55 system-ui,sans-serif;--green:light-dark(#136450,#76dac0);--line:color-mix(in srgb,CanvasText 14%,transparent);--wash:color-mix(in srgb,var(--green) 9%,Canvas)}
+*{box-sizing:border-box}body{margin:0;color:CanvasText}main{max-width:1110px;margin:auto;padding:clamp(14px,4vw,46px)}
+header,.row,section{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h1{font-size:24px;margin:0}header div,.grow{flex:1;min-width:160px}
+p,small{margin:4px 0;opacity:.75;font-size:13px}img{border-radius:13px}
+button,input,select,textarea{font:inherit;color:inherit;background:Canvas;border:1px solid var(--line);border-radius:9px;padding:7px 12px;max-width:100%}
+button,summary{cursor:pointer;font-weight:550}button:hover,button.active{color:var(--green);background:var(--wash);border-color:var(--green)}
+button:disabled{opacity:.5;cursor:default}button.primary{background:#136450;color:white}
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin:24px 0 16px}
+#stats button{text-align:left;padding:12px}b{font-size:23px;display:block;font-variant-numeric:tabular-nums}
+#project{max-width:min(100%,340px)}#query{flex:1;min-width:140px}details,article{border:1px solid var(--line);border-radius:14px;padding:16px;background:Canvas;margin:12px 0}
+summary{color:var(--green)}details .row{margin-top:12px}#notice{position:sticky;top:6px;background:var(--wash);color:var(--green);padding:9px 14px;border-radius:9px;z-index:1}
+#notice:empty{display:none}article{display:grid;gap:10px}textarea{width:100%;resize:vertical}
+.path,#preview,.warning{overflow-wrap:anywhere;white-space:pre-wrap}.path{font-weight:600;color:var(--green)}
+.warning{color:light-dark(#95440e,#ffbc89)}#preview{max-height:210px;overflow:auto}#list{margin:12px 0}footer{text-align:center}hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+</style></head><body><main>
+<header><img src="/assets/icon.png" alt="" width="48" height="48"><div><h1 id="title"></h1><p id="subtitle"></p></div><button id="refresh"></button></header>
+<div id="stats"></div>
+<section><select id="project"></select><input id="query" type="search"><select id="category"></select><select id="sort"></select></section>
+<details><summary id="transfer"></summary>
+<p id="policy"></p><div class="row"><select id="scope"></select><button id="json">JSON</button><button id="md">Markdown</button></div>
+<hr><p id="hint"></p><div class="row"><input id="file" type="file" accept=".json,.md,.markdown"><button id="apply" class="primary" disabled></button></div>
+<div id="preview"></div></details>
+<div id="notice" role="status"></div>
+<div class="row"><small class="grow" id="count"></small><button id="cleanup"></button></div>
+<div id="list"></div><footer><button id="more"></button></footer>
+</main><script src="/center.js"></script></body></html>

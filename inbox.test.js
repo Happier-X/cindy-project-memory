@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 const code=fs.readFileSync('plugin/main.js','utf8');
 
-function host(history,model,legacy={},network){
+function host(history,model,legacy={},network,library){
   let db=legacy,handler,reply,bus;
   const files=new Map();
   function snapshot(){return db.format===3?JSON.parse(files.get('memory-'+db.slot+'.json')):db}
@@ -17,7 +17,7 @@ function host(history,model,legacy={},network){
       if(opts)db=JSON.parse(opts.body);
       return {ok:true,json:async()=>structuredClone(db)};
     },
-    cindy:{fetch:network,onHostMessage(fn){handler=fn},send(x){if(x.kind==='oneshot_text')return model(x);reply=x},
+    cindy:{library,fetch:network,onHostMessage(fn){handler=fn},send(x){if(x.kind==='oneshot_text')return model(x);reply=x},
       fs:async({root,path,op,content})=>{
         assert.equal(root,'data');
         if(op==='write')files.set(path,content);
@@ -423,4 +423,72 @@ test('importance breaks local ties without adding unrelated memories or expiring
   assert.match(result.blocks[0].text,/记录甲/);
   assert.equal((await h.status('C:/A')).approved,3);
   assert.equal((await h.panel({kind:'state'})).state.notes[0].importance,75);
+});
+
+function testLibrary(cancelled=false){
+  const files=new Map(),saved=[];
+  return {files,saved,async call({op,path,content,name}){
+    if(op==='write')files.set(path,content);
+    if(op==='saveAs'&&!cancelled)saved.push({name,body:files.get(path)});
+    if(op==='delete')files.delete(path);
+    return {ok:true,cancelled:op==='saveAs'&&cancelled};
+  }};
+}
+for(const format of ['json','md'])test(format+' backup round trip is scoped, deduplicated and inert',async()=>{
+  const lib=testLibrary(),notes=[
+    sample('1',rule,{priority:'high',original:'hidden chat',kind:'decision',expiresAt:12345}),
+    sample('2',rule,{project:'C:/B',archived:true}),sample('3','默认使用中文文档')
+  ];
+  const src=host(null,null,{notes,onlineProjects:['C:/A'],other:'hidden key'},null,lib.call);
+  assert.equal((await src.panel({kind:'exportNotes',project:'C:/B',format})).count,1);
+  assert.doesNotMatch(lib.saved[0].body,/C:\/A/);
+  assert.equal((await src.panel({kind:'exportNotes',project:'',format})).count,3);
+  assert.equal(lib.files.size,0);
+  const body=lib.saved[1].body.replaceAll('\n','\r\n');
+  assert.doesNotMatch(body,/hidden|onlineProjects|original/);
+  const dest=host(null,null,{notes:[sample('existing','默认使用中文文档。')]});
+  const preview=await dest.panel({kind:'inspectNotes',body});
+  assert.equal(preview.added,2);
+  assert.equal(preview.projects.length,2);
+  assert.equal(dest.notes.length,1);
+  assert.equal((await dest.panel({kind:'importNotes',body})).added,2);
+  assert.equal((await dest.panel({kind:'importNotes',body})).duplicates,3);
+  assert.equal(dest.notes[0].ready,true);
+  assert.equal(dest.notes[1].priority,'high');
+  assert.equal(dest.notes[1].expiresAt,12345);
+  assert.equal(dest.notes[1].kind,'decision');
+  assert.equal(dest.notes[2].archived,true);
+  assert.ok(dest.notes.slice(1).every(n=>!n.ready&&n.edited));
+  assert.equal((await dest.read('b')).action,'allow');
+});
+test('invalid imports are atomic and imported approval cannot be forged',async()=>{
+  const h=host(),good=sample('a',rule);
+  const restore=notes=>h.panel({kind:'importNotes',body:JSON.stringify({format:'cindy-project-memory/v1',notes})});
+  for(const edit of [{project:'C:/A/../B'},{text:'password is unsafe'},{priority:'invalid'},{expiresAt:-1},{kind:'bad'}]){
+    assert.equal((await restore([good,{...good,...edit}])).error,'invalidBackup');
+    assert.equal(h.notes.length,0);
+  }
+  assert.equal((await restore([good,good])).added,1);
+  assert.notEqual(h.notes[0].id,'a');
+  assert.equal((await h.read('a2')).action,'allow');
+  assert.equal((await h.review()).total,0);
+});
+test('save cancellation removes library staging file and leaves notes alone',async()=>{
+  const lib=testLibrary(true),h=host(null,null,{notes:[sample('a',rule)]},null,lib.call);
+  const result=await h.panel({kind:'exportNotes',project:'',format:'md'});
+  assert.ok(result.cancelled&&result.clean);
+  assert.equal(lib.files.size,0);
+  assert.equal(lib.saved.length,0);
+  assert.equal(h.notes.length,1);
+});
+test('memory center is a standalone CSP-safe localized page',()=>{
+  const manifest=require('./plugin/ghost.json');
+  assert.equal(manifest.mainView.html,'center.html');
+  assert.ok(manifest.library);
+  const html=fs.readFileSync('plugin/center.html','utf8'),js=fs.readFileSync('plugin/center.js','utf8');
+  assert.doesNotMatch(html,/<script\s*>/i);
+  assert.match(html,/<script src="\/center.js"><\/script>/);
+  assert.doesNotMatch(js,/innerHTML|\/secrets|siliconflow/i);
+  new vm.Script(js);
+  for(const [,id] of js.matchAll(/\$\(['"]([\w-]+)['"]\)/g))assert.ok(html.includes('id="'+id+'"'),id);
 });

@@ -1,4 +1,5 @@
 {
+  "mainView": {"title":"Memory Center"},
   "name": "Project Memory",
   "description": "Collect project drafts incrementally, refine them with optional AI and cache vectors locally for native memory workflows.",
   "whenToUse": "Recall project agreements, record lasting decisions or check duplicate project notes. Refine historical project drafts.",

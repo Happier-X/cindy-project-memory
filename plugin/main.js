@@ -681,7 +681,91 @@ async function deepen(op){
   });
   return {added};
 }
+const backupType='cindy-project-memory/v1',mdTitle='# Cindy Project Memory v1';
+function portable(n){
+  if(!n||!validText(n.project,1024)||pathKey(n.project)!==n.project||
+    /[\x00-\x1f\u2028\u2029]/.test(n.project)||!safeNote(n.text)||!signature(n.text)||
+    !['auto','high','low'].includes(n.priority??'auto')||
+    !kinds.includes(n.kind??'workflow')||
+    [n.time,n.expiresAt].some(v=>v!=null&&(!Number.isSafeInteger(v)||v<0||v>8640000000000000))||
+    (n.archived!=null&&typeof n.archived!=='boolean'))throw Error('invalidBackup');
+  return {project:n.project,text:n.text.trim(),kind:n.kind??'workflow',priority:n.priority??'auto',
+    time:n.time??0,expiresAt:n.expiresAt||0,archived:!!n.archived};
+}
+function serializeNotes(notes,format){
+  const rows=notes.map(portable);
+  if(format==='json')return JSON.stringify({format:backupType,notes:rows});
+  if(format!=='md')throw Error('invalidBackup');
+  // Indented code keeps untrusted content inert in a Markdown viewer.
+  return mdTitle+'\n\n'+rows.map(n=>'    '+JSON.stringify(n)).join('\n\n')+'\n';
+}
+function parseNotes(body){
+  if(typeof body!=='string'||bytesOf(body)>capacity*2)throw Error('invalidBackup');
+  try{
+    const s=body.replace(/^\uFEFF/,'').replace(/\r\n/g,'\n').trimEnd();
+    let rows;
+    if(s.startsWith(mdTitle+'\n\n')){
+      rows=s.slice(mdTitle.length+2).split('\n\n').map(line=>{
+        if(!line.startsWith('    '))throw Error();
+        return JSON.parse(line);
+      });
+    }else{
+      const data=JSON.parse(s);
+      if(data.format!==backupType)throw Error();
+      rows=data.notes;
+    }
+    if(!Array.isArray(rows)||!rows.length||rows.length>40000)throw Error();
+    return rows.map(portable);
+  }catch{throw Error('invalidBackup')}
+}
+function mergeBackup(state,rows,apply){
+  const known=new Set(),counts=new Map();
+  const key=(p,s)=>JSON.stringify([p,signature(s)]);
+  for(const n of state.notes){
+    known.add(key(n.project,n.text));
+    if(n.original)known.add(key(n.project,n.original));
+  }
+  let added=0;
+  for(const row of rows){
+    const p=row.project,k=key(p,row.text);
+    if(!counts.has(p))counts.set(p,{project:p,added:0,duplicates:0});
+    if(known.has(k)){counts.get(p).duplicates++;continue}
+    known.add(k);counts.get(p).added++;added++;
+    state.notes.push({...row,id:apply?crypto.randomUUID():'0'.repeat(36),ready:false,edited:true,imported:true});
+  }
+  if(bytesOf(JSON.stringify({...state,slot:0}))>capacity)throw Error('full');
+  return {added,duplicates:rows.length-added,projects:[...counts.values()]};
+}
+async function exportNotes({project,format}){
+  if(project!==''&&(!project||pathKey(project)!==project))throw Error('scope');
+  const notes=(await readState()).notes.filter(n=>!project||n.project===project);
+  if(!notes.length)throw Error('empty');
+  const content=serializeNotes(notes,format);
+  const path='transfer-'+crypto.randomUUID()+'.'+format;
+  if(!(await cindy.library({op:'open'})).ok)throw Error('library');
+  let saved,clean=false;
+  try{
+    if(!(await cindy.library({op:'write',path,content})).ok)throw Error('library');
+    saved=await cindy.library({op:'saveAs',path,name:'project-memory-'+new Date().toISOString().slice(0,10)+'.'+format});
+  }finally{
+    clean=(await cindy.library({op:'delete',path})).ok;
+  }
+  if(!saved?.ok)throw Error('library');
+  return {cancelled:!!saved.cancelled,count:notes.length,clean};
+}
+
 async function panelAction(data) {
+  if(data.kind==='exportNotes')return exclusive('export',()=>exportNotes(data));
+  if(data.kind==='inspectNotes'||data.kind==='importNotes'){
+    const rows=parseNotes(data.body);
+    if(data.kind==='inspectNotes')return mergeBackup(await readState(),rows,false);
+    let report;
+    await mutate(state=>{
+      report=mergeBackup(state,rows,true);
+      return report.added>0;
+    });
+    return report;
+  }
   if(data.kind==='preview')return previewPage(data);
   if(data.kind==='deepen')return exclusive('ai:'+data.project,()=>deepen(data));
   if(data.kind==='testAI'){

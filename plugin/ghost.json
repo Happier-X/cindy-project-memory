@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "minCindyVersion": "0.1.212",
   "id": "project-memory",
-  "version": "3.4.0",
+  "version": "4.0.0",
   "kind": "chip",
   "entry": "main.js",
   "icon": "assets/icon.png",
@@ -247,6 +247,8 @@
   "setup": {
     "requires": []
   },
+  "mainView": {"title":"记忆中心","icon":"database","html":"center.html"},
+  "library": true,
   "settingsHtml": "settings.html",
   "sessionContext": true,
   "subscribe": {
@@ -269,6 +271,6 @@
       "oneshot"
     ]
   },
-  "releaseNotes": "新增按目录自选的联网混合召回和语义重排序，超时回退本地。可将备忘标为仅供召回，保留在插件中。",
+  "releaseNotes": "新增独立记忆中心，支持跨项目本地搜索、分类统计、编辑和归档。可用 JSON 或 Markdown 备份插件备忘，导入前预览，重复项跳过，新增项需重新确认。",
   "githubRelease": "Happier-X/cindy-project-memory"
 }

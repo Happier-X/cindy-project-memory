@@ -1,3 +1,5 @@
+Open Memory Center in navigation or More to search across projects, view counts and edit notes. Backup and restore uses Library staging for JSON and Markdown exports. Protect plaintext paths and notes. Restore by original path as drafts, skipping duplicates and retaining expiry and archives. Native memories are excluded.
+
 Review conflicts, expiry and archives by project. Adjust importance and lifetime per note. Timed notes skip native sync. Conflicting and expired notes are withheld from recall. Restore archived notes as drafts.
 
 Online hybrid recall is off by default. Enabling it per folder sends short queries (possibly the entire message), up to 24 approved summaries and up to 5 candidates in full to SiliconFlow. Reference-only notes participate but stay out of the native sync queue. Keep this off for private projects.

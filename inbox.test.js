@@ -905,3 +905,25 @@ test('CRUD add deduplicates and remove triggers native delete',async()=>{
   assert.ok((await h.panel({kind:'add',project:'C:/A',text:rule})).ok);
   assert.equal(h.notes.length,1);
 });
+
+
+test('automatic AI distill and deep mining model calls run at most once per day per project',async()=>{
+  let calls=0;
+  const h=host(()=>page([['m1','普通项目讨论内容'],]),()=>{calls++;return {ok:true,text:JSON.stringify({notes:[{i:0,kind:'fix',text:'整理后的经验条目'},{i:1,kind:'workflow',text:'第二条经验'}]})}});
+  await h.emit('a','请临时注意编号甲的长期约定','a1');
+  await h.emit('a','请临时注意编号乙的长期约定','a2');
+  await h.emit('a','请临时注意编号丙的长期约定','a3');
+  await h.panel({kind:'toggleAI',project:'C:/A',value:true});
+  // automatic calls (manual=false via turnEnd) run once, second same-day call skipped
+  await h.panel({kind:'refine',project:'C:/A'}); // manual=true so it runs
+  calls=0;
+  // directly call distill via turnEnd with drafts
+  await h.emit('a','请临时注意编号丁的长期约定','a4');
+  await h.emit('a','请临时注意编号戊的长期约定','a5');
+  await h.emit('a','请临时注意编号己的长期约定','a6');
+  await h.turn('a');
+  // turnEnd calls distill (1 model call if not mined) and deepMine auto (which may skip or call once)
+  const firstDayCalls=calls;
+  await h.turn('a');
+  assert.equal(calls,firstDayCalls);
+});

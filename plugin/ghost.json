@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "minCindyVersion": "0.1.212",
   "id": "project-memory",
-  "version": "4.6.0",
+  "version": "4.6.1",
   "kind": "chip",
   "entry": "main.js",
   "icon": "assets/icon.png",
@@ -357,7 +357,7 @@
       "oneshot"
     ]
   },
-  "releaseNotes": "全功能默认开启、去除所有开关：保存硅基流动密钥即自动启用向量混合检索与语义重排序（未配置密钥自动使用本地检索）；AI 自动整理与历史深挖默认开启（带限流、超时降级和失败退避）。插件设置页精简为只填密钥，不再有勾选开关。",
+  "releaseNotes": "节省 token：AI 自动整理和历史模型深挖改为每天每个项目最多自动运行一次。其余时间完全使用本地免费规则提取、去重和向量缓存检索，不消耗额外模型额度。向量语义检索仍默认自动使用。",
   "githubRelease": "Happier-X/cindy-project-memory",
   "skill": {
     "items": [

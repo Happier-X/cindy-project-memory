@@ -779,7 +779,7 @@ async function distill(project,manual=false){
     const state=await readState();
     if(!opted(state,project))return {refined:0};
     const list=state.notes.filter(n=>n.project===project&&lifecycle(n)==='draft'&&!n.edited&&(manual||!n.checked)&&safeNote(n.text)).slice(0,10);
-    if(!list.length || (!manual && (list.length<3 || Date.now()-(state.aiRuns?.find(x=>x.project===project)?.time||0)<1800000)))return {refined:0};
+    if(!list.length || (!manual && (list.length<3 || localDayKey(state.aiRuns?.find(x=>x.project===project)?.time||0)===localDayKey(Date.now()))))return {refined:0};
     await mutate(s=>{
       if(!opted(s,project))throw Error('paused');
       s.aiRuns=[{project,time:Date.now(),status:'pending'},...(s.aiRuns||[]).filter(x=>x.project!==project)].slice(0,100);
@@ -823,7 +823,7 @@ function snippetClean(text) {
 }
 function localDayKey(now=Date.now()){const d=new Date(now);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function modelBackoffMs(failures){return failures>=3?86400000:failures===2?8*3600000:failures===1?2*3600000:0}
-function mineModelAllowed(state,project,now=Date.now(),dailyCap=8){
+function mineModelAllowed(state,project,now=Date.now(),dailyCap=1){
   const today=localDayKey(now);
   const todayRuns=(state.mineRuns||[]).filter(x=>x.usedModel===true&&x.attemptDay===today);
   if(todayRuns.length>=dailyCap)return {allowed:false,reason:'daily_cap'};
@@ -840,7 +840,7 @@ async function deepMine({project,days=30,limit=5,sessionId,auto=false}={}) {
   const initial=await readState();
   if(initial.paused)throw Error('paused');
   const last=initial.mineRuns?.find(x=>x.project===project);
-  if(auto && Date.now()-(last?.time||0)<3600000)return {mined:0,skipped:'throttled'};
+  if(auto && last && localDayKey(last.time)===localDayKey(Date.now()))return {mined:0,skipped:'throttled'};
   const sessions=(await folders()).filter(x=>pathKey(x.workingDir)===project).slice(0,20);
   const ids=new Set(sessions.map(x=>x.id));
   if(sessionId)ids.add(sessionId);
@@ -914,10 +914,9 @@ async function deepMine({project,days=30,limit=5,sessionId,auto=false}={}) {
 let mineRotationBusy=false;
 function autoMineDue(state,project,now=Date.now()){
   if(state.paused)return false;
-  const runs=(state.mineRuns||[]).filter(x=>x.project===project&&x.status==='done');
+  const runs=(state.mineRuns||[]).filter(x=>x.project===project);
   const lastProject=runs[0]?.time||0;
-  const lastGlobal=Math.max(0,...(state.mineRuns||[]).map(x=>x.time||0));
-  return now-lastGlobal>=1800000 && now-lastProject>=21600000;
+  return localDayKey(lastProject)!==localDayKey(now);
 }
 async function rotateAutoMine(){
   if(mineRotationBusy)return;

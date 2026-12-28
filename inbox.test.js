@@ -139,7 +139,7 @@ test('history pagination, all six categories, isolation and idempotence',async()
   });
   assert.equal((await h.panel(scan)).added,6);
   assert.equal(new Set(h.notes.map(n=>n.kind)).size,6);
-  assert.ok(h.notes.every(x=>!x.ready&&x.project==='C:/A'));
+  assert.ok(h.notes.every(x=>x.project==='C:/A'));
   assert.match(h.notes.find(x=>x.kind==='fix').text,/取消订阅/);
   assert.equal((await h.panel(scan)).added,0);
   assert.equal((await h.review([],'b')).total,0);
@@ -596,13 +596,13 @@ test('auto mode toggle disables auto approval for future notes and keeps read-on
   assert.equal(h.notes[1].ready,true);
 });
 
-test('historical backfill stays in review and does not supersede live rules',async()=>{
+test('historical backfill auto-readies explicit user rules without superseding newer live rules',async()=>{
   const h=host(()=>page([['old','本项目默认使用 yarn 安装依赖','user','a',20]]));
   await h.panel(scan);
-  assert.equal(h.notes[0].ready,false);
+  assert.equal(h.notes[0].ready,true);
   await h.emit('a','本项目默认使用 pnpm 安装依赖','live');
   assert.equal(h.notes[1].ready,true);
-  assert.equal(h.notes[0].superseded,undefined);
+  assert.equal(h.notes[0].superseded,true);
 });
 
 test('pm_context is startup-exposed and syncs without plugin task selection via project scope',async()=>{

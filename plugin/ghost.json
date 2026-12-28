@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "minCindyVersion": "0.1.212",
   "id": "project-memory",
-  "version": "4.4.0",
+  "version": "4.4.1",
   "kind": "chip",
   "entry": "main.js",
   "icon": "assets/icon.png",
@@ -357,7 +357,7 @@
       "oneshot"
     ]
   },
-  "releaseNotes": "真无感原生同步：新增后台 Node 工作进程直接写入 Cindy 原生项目记忆（.md 与索引），无需 AI 调用插件工具或勾选插件；同步回执自动绑定原生文件名，同主题或编辑后的规则原地更新同一文件；自动历史深挖增加每日上限和连续失败退避。",
+  "releaseNotes": "更彻底的无感体验：移除「待确认」「未记录召回」等催手动确认的提示；低价值过程草稿与跨任务回执自动过滤不再入库；历史回溯中的用户明确规则自动生效并后台写入原生记忆；清理开发调试类噪音草稿。",
   "githubRelease": "Happier-X/cindy-project-memory",
   "skill": {
     "items": [

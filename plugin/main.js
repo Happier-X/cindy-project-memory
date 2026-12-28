@@ -202,6 +202,14 @@ async function readState() {
   }
   state.notes ??= [];
   if(migrateWorktreeNotes(state))await saveSnapshot(state);
+  const beforePrune=state.notes.length;
+  state.notes=state.notes.filter(n=>{
+    if(n.ready||n.archived||n.imported||n.pinned)return true;
+    if(isNoiseDraft(n.text))return false;
+    if(n.source==='assistant'&&Date.now()-(n.time||0)>3*86400000)return false;
+    return true;
+  });
+  if(state.notes.length!==beforePrune)await saveSnapshot(state);
   return state;
 }
 
@@ -250,7 +258,7 @@ function durableRule(s) {
 function extract(content) {
   if (Array.isArray(content)) content=content.filter(x=>x?.type==='text').map(x=>x.text).join('\n');
   else if (content && typeof content==='object') content=content.text;
-  if (!validText(content,1500) || /不要记|别记|不保存|不要保存|不要记录|勿记|暂时|仅本次|这次|假设|例如|举例|示例|引用|不再记|忘掉|do not (save|remember)|don't (save|remember)|\x60|[?？>]/i.test(content)) return [];
+  if (!validText(content,1500) || /\[消息来源\]|消息来源|回传给发起|已发回发起|send_to_session|回执|调用插件工具|ghost_call|memory_search|memory_read|内容摘要（|不要记|别记|不保存|不要保存|不要记录|勿记|暂时|仅本次|这次|假设|例如|举例|示例|引用|不再记|忘掉|do not (save|remember)|don't (save|remember)|\x60|[?？>]/i.test(content)) return [];
   return content.split(/[\r\n。！!；;]/).map(s=>s.replace(/^(?:请在这个项目里|请在本项目中)?(?:记住(?:一条)?(?:规则|约定)?[：:，,]?|记一下[：:，,]?)/,'').split(/[，,]\s*(?:然后|接着|随后|并简单|再简单)\s*(?:回复|告诉|简单|通知)/)[0].trim()).filter(s=>safeNote(s) &&
     !/^(?:能否|能不能|可不可以|要不要|是不是|为什么|怎么|如果|假如)|[吗呢么]$|这一次|此次|先不|不用记|无需记录|不需要记|仅限|只限|不要存|不留存|不希望.*记/.test(s) &&
     durableRule(s)).slice(0,3);
@@ -304,6 +312,12 @@ function lifecycle(n,now=Date.now()){
   if(n.superseded)return 'superseded';
   if(n.expiresAt && n.expiresAt<=now)return 'expired';
   return n.ready?'approved':'draft';
+}
+function isNoiseDraft(text) {
+  const s=String(text||'');
+  return /测试\s*\d+|断言失败|测试断言|沙箱测试|临时脚本|调试命令|命令行超长|转义|here-string|反引号|测试 fixture|测试沙箱|mock 消息|mocking|联调测试|测试数据|测试条目|本次测试/.test(s)
+    || /^(?:已核对|经检查|检查发现|本次|这次|现在|接下来|下一步|我会|我将)/.test(s)
+    || /如何|什么意思|怎么看|有哪些|帮我/.test(s);
 }
 function autoApproveNote(n,state){
   if(state?.autoApprove===false||n.referenceOnly||n.ttl>0)return false;
@@ -580,6 +594,7 @@ function historicalFacts(m, metrics) {
   if (typeof body==='object') body=body?.text;
   const skip=reason=>{if(metrics){metrics.skipped[reason]=(metrics.skipped[reason]||0)+1}};
   if (!validText(body,18000)) {skip('invalid');return []}
+  if (/\[消息来源\]|回传给发起任务|已发回发起|内容摘要（来自搜索返回|调用插件工具 `?pm_/.test(body)) {skip('relay');return []}
   if (/不要记|别记|不保存|不要保存|不要记录|勿记|不再记|忘掉|不用记|无需记录|不需要记|不要存|不留存|不希望.*记|do not (save|remember)|don't (save|remember)/i.test(body)) {skip('optout');return []}
   if (/\[Referenced message\]/i.test(body)) {skip('reference');return []}
   const lines=body.replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)/g,'\n').split(/\r?\n/);
@@ -738,12 +753,15 @@ async function readIncrement({project,days,sessionId,startedAt,rows:providedRows
       for(const n of candidates){
         const k=signature(n.text);
         if(texts.has(k)||known.has(n.id)){duplicates++;metrics.duplicates++;continue}
-        // Historical scans stay in review; live user rules auto-activate.
-        state.notes.push({...n,ready:false});
+        const autoReady = n.source==='user' && durableRule(n.text) && !isNoiseDraft(n.text);
+        state.notes.push({...n,ready:autoReady,autoApproved:autoReady||undefined});
+        const addedNote=state.notes[state.notes.length-1];
+        if(autoReady)retireSuperseded(state,project,addedNote);
         texts.add(k);known.add(n.id);added++;metrics.added++;
       }
       const entry=next?{key,from,to,cursor:next}:{key,until:Date.parse(to)};
       state.progress=[entry,...(state.progress||[]).filter(p=>p.key!==key)].slice(0,200);
+      if(added>0)setTimeout(()=>{syncNativeDirect(project).catch(()=>{})},2500);
       recordScan(state,scanRun(runId,project,days,runStarted,metrics,
         {partial:!!next,complete:!next,...coverage}));
       state.activity={at:Date.now(),project,seen,added,partial:!!next||rows.length>50};
@@ -1128,12 +1146,8 @@ function projectInsights(state){
     else{
       if(scans.partial)item.hints.push('partial');
       if(scans.messages>0&&scans.candidates===0&&notes.total===0)item.hints.push('no-facts');
-      if(scans.added===0&&scans.duplicates>0)item.hints.push('all-duplicates');
     }
-    if(notes.drafts>0&&notes.approved===0)item.hints.push('awaiting-approval');
-    if(notes.approved>0&&recall.requests===0)item.hints.push('no-recall');
     if(recall.withMemory>=3&&recall.hits===0)item.hints.push('no-match');
-    if(notes.drafts>=3&&!state.aiProjects?.includes(item.project))item.hints.push('ai-off');
   }
   return [...map.values()].sort((a,b)=>(b.scans.last?.updatedAt||b.recall.lastAt)-(a.scans.last?.updatedAt||a.recall.lastAt)||a.project.localeCompare(b.project));
 }

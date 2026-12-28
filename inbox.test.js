@@ -3,20 +3,21 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 const code=fs.readFileSync('plugin/main.js','utf8');
 
-function host(history,model,legacy={}){
+function host(history,model,legacy={},network){
   let db=legacy,handler,reply,bus;
   const files=new Map();
   function snapshot(){return db.format===3?JSON.parse(files.get('memory-'+db.slot+'.json')):db}
   const sessions=['a','b','a2'].map(id=>({id,workspaceKind:'project',source:'desktop',
     workingDir:id==='b'?'C:/B':'C:/A',status:'active'}));
-  const context=vm.createContext({TextEncoder,setTimeout,clearTimeout,
+  const context=vm.createContext({TextEncoder,setTimeout,clearTimeout,crypto:require('node:crypto').webcrypto,
     BroadcastChannel:class{constructor(){bus=this}postMessage(x){reply=x}},
     fetch:async(path,opts)=>{
+      if(path==='/secrets')return {json:async()=>[{key:'siliconflow',saved:true}]};
       assert.equal(path,'/kv');
       if(opts)db=JSON.parse(opts.body);
       return {ok:true,json:async()=>structuredClone(db)};
     },
-    cindy:{onHostMessage(fn){handler=fn},send(x){if(x.kind==='oneshot_text')return model(x);reply=x},
+    cindy:{fetch:network,onHostMessage(fn){handler=fn},send(x){if(x.kind==='oneshot_text')return model(x);reply=x},
       fs:async({root,path,op,content})=>{
         assert.equal(root,'data');
         if(op==='write')files.set(path,content);
@@ -295,4 +296,62 @@ test('changed, expired, oversized or wrong-project selections never reach model'
   for(const patch of [{picks:[{...p.items[0],text:'篡改内容'}]},{until:Date.now()-3600000},
     {picks:Array(7).fill(p.items[0])},{project:'C:/B'},{picks:[]}])assert.ok((await h.panel({...op,...patch})).error);
   assert.equal(calls,0);
+});
+function onlineHost(mode){
+  const sent=[];
+  const notes=['本项目的发布窗口由运营组确认','发布前要验证回滚方案','请勿发送此草稿','本项目部署由其他组负责'].map((text,i)=>({
+    id:'d'+i,text,time:10-i,project:i===3?'C:/B':'C:/A',ready:i!==2
+  }));
+  const h=host(null,null,{notes},async req=>{
+    const data=JSON.parse(req.body);sent.push(data);
+    if(mode==='slow')return new Promise(()=>{});
+    if(mode==='blocked')return {ok:true,status:429};
+    const out=data.input?{data:data.input.map((_,index)=>({index,embedding:[1,0]}))}:
+      {results:[{index:mode==='malformed'?0:1,relevance_score:0.95},{index:0,relevance_score:0.3}]};
+    return {ok:true,status:200,body:JSON.stringify(out)};
+  });
+  return {h,sent,enable:()=>h.panel({kind:'toggleOnline',project:'C:/A',value:true})};
+}
+test('hook sends nothing by default, and only eligible notes after opt-in',async()=>{
+  const {h,sent,enable}=onlineHost();
+  await h.read('a','发布前须知');
+  await enable();
+  for(const q of ['不要联网帮我查询发布规则','请离线检索发布','同步项目记忆','发布 token=demo','发布 https://example.com'])await h.read('a',q);
+  await h.read('b','发布前须知');
+  assert.equal(sent.length,0);
+  const r=await h.read('a','发布前须知');
+  assert.equal(sent.length,2);
+  assert.doesNotMatch(JSON.stringify(sent),/草稿|其他组/);
+  assert.equal(sent[1].model,'BAAI/bge-reranker-v2-m3');
+  assert.match(r.blocks[0].text,/运营组/);
+});
+test('semantic recall with no lexical overlap, invalid rerank keeps hybrid',async()=>{
+  const {h,enable}=onlineHost('malformed');
+  assert.equal((await h.read('a','哪个团队把关')).action,'allow');
+  await enable();
+  assert.equal((await h.read('a','哪个团队把关')).action,'context');
+});
+test('rate limit and stalled provider preserve local results within hook budget',async()=>{
+  for(const mode of ['blocked','slow']){
+    const {h,enable}=onlineHost(mode);await enable();
+    const start=Date.now();
+    const r=await h.read('a','发布时间窗口');
+    assert.ok(Date.now()-start<2000);
+    assert.match(r.blocks[0].text,/运营组/);
+  }
+});
+test('reference-only notes never enter sync and cannot be removed by a receipt',async()=>{
+  const h=host();await h.emit('a',rule);
+  await h.edit(h.notes[0],{referenceOnly:true});
+  assert.match((await h.read('a2')).blocks[0].text,/不得自动同步/);
+  assert.equal((await h.read('a','同步项目记忆')).action,'allow');
+  assert.equal(await h.finish(h.notes[0],'a','C:/A'),false);
+});
+test('a project change during vector lookup discards the result',async()=>{
+  let h;
+  h=host(null,null,{onlineProjects:['C:/A'],notes:[{project:'C:/A',id:'a',text:rule,ready:true}]},async()=>{
+    h.sessions[0].workingDir='C:/B';
+    return {ok:false,status:503};
+  });
+  assert.equal((await h.read('a','发布检查')).action,'allow');
 });

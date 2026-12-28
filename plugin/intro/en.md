@@ -1,3 +1,5 @@
+Online hybrid recall is off by default. Enabling it per folder sends short queries (possibly the entire message), up to 24 approved summaries and up to 5 candidates in full to SiliconFlow. Reference-only notes participate but stay out of the native sync queue. Keep this off for private projects.
+
 In Review earlier conversations, open Extract lessons from selected messages to preview locally. Only when you submit, up to six checked excerpts are sent to the Cindy model, which may use cloud services and quota. Verify the resulting drafts. Unrelated turns no longer include the most recent note by default.
 
 Installation enables local message and turn events even for tasks that have not selected this plugin. The plugin extracts rules from user messages and incrementally checks user and AI text after completed turns. Drafts and progress stay in private plugin files, separate from native memory. Pause in plugin details.

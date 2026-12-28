@@ -72,6 +72,14 @@ $('category').add(new Option(t('全部类别','All categories'),''));
 for(const [value,title] of Object.entries(labels))$('category').add(new Option(title,value));
 $('category').onchange=()=>draw();
 $('autoTitle').textContent=t('项目自动整理与向量缓存','Project AI and vector cache');
+$('onlineLabel').textContent=t('为当前目录启用联网混合召回','Enable online hybrid recall for this folder');
+$('onlineHint').textContent=t('需要硅基流动密钥。选用本插件的任务会自动向硅基流动发送短查询（可能包含整条消息）和最多 24 条已确认备忘的摘要，最多 5 条候选正文用于重排序。「仅供召回」也包含在内。处理保密内容请保持关闭。','Requires a SiliconFlow key. Selected tasks automatically send short queries (possibly the entire message) and up to 24 approved excerpts. Up to 5 full candidates are sent for reranking, including reference-only notes. Keep off for confidential work.');
+$('online').onchange=async()=>{
+  const value=$('online').checked;
+  $('online').disabled=true;
+  if(!await send({kind:'toggleOnline',project:$('project').value,value}))draw();
+  $('online').disabled=false;
+};
 $('aiLabel').textContent=t('为当前目录启用 AI 整理','Enable AI for this folder');
 $('aiHint').textContent=t('启用后，每次向 Cindy 轻量模型提交最多 10 条草稿。模型可能在云端运行并消耗额度。积累 3 条后在回合结束时尝试，自动整理至少间隔 30 分钟。','Send up to 10 drafts to Cindy’s lightweight model. May use cloud services and quota. Runs after a turn with 3 drafts, at most every 30 minutes.');
 $('refine').textContent=t('立即整理','Refine now');
@@ -94,6 +102,7 @@ $('purge').onclick=async()=>{
 function draw(){
   const path=$('project').value;
   $('auto').hidden=!path;
+  $('online').checked=!!state.onlineProjects?.includes(path);
   $('enabled').checked=!!state.aiProjects?.includes(path);
   $('refine').disabled=!$('enabled').checked||state.paused;
   const run=state.aiRuns?.find(r=>r.project===path);
@@ -109,9 +118,9 @@ function draw(){
     const card=document.createElement('article'),area=document.createElement('textarea'),bar=document.createElement('div'),label=document.createElement('small');
     area.maxLength=240;area.rows=2;area.value=n.text;area.setAttribute('aria-label',t('备忘内容','Note'));
     bar.className='actions';
-    label.textContent=n.ready?t('待同步','Approved'):t('待确认','Review');
+    label.textContent=n.referenceOnly?t('仅供召回','Reference only'):n.ready?t('待同步','Approved'):t('待确认','Review');
     bar.append(label);
-    const op={id:n.id,before:n.text,ready:n.ready,project:path};
+    const op={id:n.id,before:n.text,ready:n.ready,beforeReference:!!n.referenceOnly,project:path};
     function button(title,fn,primary=false){
       const b=document.createElement('button');b.textContent=title;b.onclick=fn;
       if(primary)b.className='primary';bar.append(b);return b;
@@ -121,6 +130,7 @@ function draw(){
       else {del.dataset.confirm='1';del.textContent=t('确认删除','Confirm removal')}
     });
     button(t('存草稿','Save draft'),()=>send({...op,kind:'save',text:area.value}));
+    button(t('仅供召回','Reference only'),()=>send({...op,kind:'save',text:area.value,approve:true,referenceOnly:true}));
     button(t('确认同步','Approve'),()=>send({...op,kind:'save',text:area.value,approve:true}),true);
     if(n.source){
       const info=document.createElement('small');
@@ -140,7 +150,7 @@ async function refresh(){
     const r=await send({kind:'state'});if(!r)throw Error();
     state=r.state;state.size=r.bytes;
     const el=$('project'),prev=el.value;el.replaceChildren();
-    for(const p of new Set([...state.notes.map(n=>n.project),...(state.aiProjects||[]),...(state.progressPaths||[])]))el.add(new Option(p,p));
+    for(const p of new Set([...state.notes.map(n=>n.project),...(state.aiProjects||[]),...(state.onlineProjects||[]),...(state.progressPaths||[])]))el.add(new Option(p,p));
     if([...el.options].some(n=>n.value===prev))el.value=prev;
     el.hidden=!el.options.length;
     $('pause').textContent=state.paused?t('恢复收集与召回','Resume'):t('暂停收集与召回','Pause');

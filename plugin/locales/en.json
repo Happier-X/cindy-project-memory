@@ -17,6 +17,9 @@
     },
     "memory_status": {
       "description": "Check project matching, private storage, pause state and draft counts. Read-only. No note text returned."
+    },
+    "test_hybrid": {
+      "description": "Test hybrid retrieval using fixed examples sent to SiliconFlow embedding and reranking models. Does not read project notes."
     }
   }
 }

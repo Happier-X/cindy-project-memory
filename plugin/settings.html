@@ -1,0 +1,206 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;font:14px/1.6 system-ui}body{margin:16px;max-width:560px}
+input,button{font:inherit;border:1px solid #8888;border-radius:8px;padding:7px 12px}
+input{width:100%;box-sizing:border-box;margin-bottom:10px}button{cursor:pointer}#save{background:#126141;color:white}
+output{display:block;margin-top:10px}
+</style>
+<style>
+body{margin:12px;max-width:720px;font-family:system-ui,sans-serif}
+header,.actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+header strong{font-size:17px;margin-right:auto}
+button,select{padding:5px 9px;background:transparent;color:inherit;border:1px solid #8886;border-radius:8px;font:inherit}
+select,textarea{width:100%;box-sizing:border-box;font:inherit;color:inherit}option{background:Canvas}
+textarea{border:0;resize:vertical;background:transparent;line-height:1.6}
+button:hover{background:#8882}button:disabled{opacity:.5}
+article{border:1px solid #8885;border-radius:12px;padding:10px;margin:10px 0}
+.primary{background:#126141;color:white}.primary:hover{background:#16734e}
+small,summary{font-size:13px}small{opacity:.8}summary{cursor:pointer;font-weight:bold}
+.actions small{margin-right:auto}details{border-top:1px solid #8884;margin-top:18px;padding:12px 0}
+#notice{color:light-dark(#964015,#ffb980)}
+#search{margin:8px 0}#list{max-height:360px;overflow:auto}
+</style>
+<header><strong id="title"></strong><button id="refresh"></button><button id="pause"></button></header>
+<p id="hint"></p>
+<details id="archive"><summary id="archiveTitle"></summary>
+<p id="archiveHint"></p><select id="folder" aria-label="Project history"></select>
+<div class="actions" style="margin-top:8px"><select style="width:auto" id="days" aria-label="Days"></select><button id="scan" class="primary" disabled></button><button id="loadFolders"></button></div>
+<output id="report" aria-live="polite"></output></details>
+<div id="recent" style="margin:10px 0;font-size:12px"></div>
+<select id="project" aria-label="Project"></select>
+<select id="category" style="margin-top:6px" aria-label="Category"></select>
+<details id="auto"><summary id="autoTitle"></summary>
+<p id="aiHint"></p>
+<label><input style="width:auto" type="checkbox" id="enabled"> <span id="aiLabel"></span></label>
+<div class="actions"><button id="refine"></button><button id="purge"></button></div>
+<output id="aiStatus"></output></details>
+<input type="search" id="search" aria-label="Search">
+<small id="count"></small>
+<div id="notice" role="status"></div>
+<section id="list"></section>
+<details><summary id="vector"></summary>
+<strong>SiliconFlow · BAAI/bge-m3</strong>
+<p id="info"></p>
+<input type="password" id="key" autocomplete="off" aria-label="SiliconFlow API Key" placeholder="SiliconFlow API Key">
+<button id="save" disabled></button> <button id="clear" disabled></button>
+<output id="status" aria-live="polite"></output>
+</details>
+<script>
+const $=id=>document.getElementById(id);
+const t=(zh,en)=>navigator.language.startsWith('zh')?zh:en;
+$('info').textContent=t('保存即授权所有使用本插件的项目向硅基流动发送精简查询和最多 24 条记忆摘要。密钥由 Cindy 保管。清除后恢复本地匹配。','Saving enables sending a query and up to 24 summaries to SiliconFlow for all projects using this plugin. Cindy stores the key. Clear it for local search.');
+$('save').textContent=t('保存并启用','Save & enable');
+$('clear').textContent=t('清除并停用','Clear & disable');
+async function run(method){
+  $('save').disabled=$('clear').disabled=true;
+  try{
+    if(method){
+      const value=$('key').value.trim();
+      $('key').value='';
+      if(method==='PUT'&&!value) throw Error();
+      const r=await fetch('/secrets/siliconflow',{method,...(method==='PUT'?{body:JSON.stringify({value})}:{})});
+      if(!r.ok) throw Error();
+    }
+    const keys=await (await fetch('/secrets')).json();
+    $('status').textContent=keys.some(x=>x.key==='siliconflow'&&x.saved)?t('已启用，未验证密钥','Enabled, key unverified'):t('仅本地匹配','Local only');
+  }catch{$('status').textContent=t('请检查凭据状态后重试','Check credential status and retry')}
+  finally{$('save').disabled=$('clear').disabled=false}
+}
+$('save').onclick=()=>run('PUT');
+$('clear').onclick=()=>run('DELETE');
+run();
+</script>
+<script>
+const bus=new BroadcastChannel('project-memory-panel-v2');
+let state={notes:[]};
+$('title').textContent=t('项目备忘','Project inbox');
+$('refresh').textContent=t('刷新','Refresh');
+$('search').placeholder=t('搜索当前项目','Search this project');
+$('vector').textContent=t('语义检索 · 硅基流动','Semantic search · SiliconFlow');
+$('hint').textContent=t('自动收集本机项目约定。确认后，选用插件的任务可召回并同步。已同步的记忆请到 Cindy 个性化设置查看。','Collect local rules. Approved notes can be recalled and synced by selected tasks. See Personalization for native notes.');
+const labels={goal:t('项目目标','Goal'),decision:t('技术决策','Decision'),workflow:t('开发规范','Workflow'),fix:t('问题经验','Fix'),preference:t('偏好','Preference'),rejected:t('已否决方案','Rejected')};
+$('archiveTitle').textContent=t('回溯历史会话','Review earlier conversations');
+$('archiveHint').textContent=t('仅读取所选目录的问答，在本机生成草稿。不会直接写入原生记忆。需要归纳时，在同目录任务中说「整理本项目的历史草稿」。','Scan questions and answers locally in one folder. Only drafts are saved. Ask a task in this folder to refine the history drafts.');
+$('scan').textContent=t('提取草稿','Extract drafts');
+$('loadFolders').textContent=t('刷新目录','Reload folders');
+for(const d of [7,30,90])$('days').add(new Option(t('近 '+d+' 天',d+' days'),d,false,d===30));
+async function loadFolders(){
+  $('scan').disabled=true;
+  const data=await send({kind:'folders'});
+  if(!data)return;
+  $('folder').replaceChildren(new Option(t('请选择项目目录','Choose project folder'),''));
+  for(const p of data.paths)$('folder').add(new Option(p,p));
+  $('report').textContent=data.paths.length?'':t('没有可用的桌面项目','No desktop projects found');
+}
+$('archive').ontoggle=()=>{if($('archive').open&&!$('folder').options.length)loadFolders()};
+$('loadFolders').onclick=loadFolders;
+$('folder').onchange=()=>{$('scan').disabled=!$('folder').value;$('report').textContent=''};
+$('scan').onclick=async()=>{
+  const project=$('folder').value;
+  if(!project)return;
+  for(const id of ['scan','folder','days','loadFolders'])$(id).disabled=true;
+  $('report').textContent=t('正在本地整理…','Scanning locally…');
+  try{
+    const data=await send({kind:'scan',project,days:Number($('days').value)});
+    if(!data){$('report').textContent=t('请查看下方提示','Check the notice below');return}
+    if([...$('project').options].some(o=>o.value===project)){$('project').value=project;$('search').value='';draw()}
+    $('report').textContent=t('已读 '+data.seen+' 条消息，新增 '+data.added+' 条草稿，跳过已有 '+data.duplicates+' 条。','Read '+data.seen+', added '+data.added+', already present '+data.duplicates+'. ')+(data.partial?t('已达扫描上限，仅覆盖部分历史。','Partial scan. '):'')+(data.full?t('达到数量或容量上限。','Draft or storage limit reached.'):'');
+  }finally{for(const id of ['scan','folder','days','loadFolders'])$(id).disabled=false}
+};
+$('category').add(new Option(t('全部类别','All categories'),''));
+for(const [value,title] of Object.entries(labels))$('category').add(new Option(title,value));
+$('category').onchange=()=>draw();
+$('autoTitle').textContent=t('项目自动整理与向量缓存','Project AI and vector cache');
+$('aiLabel').textContent=t('为当前目录启用 AI 整理','Enable AI for this folder');
+$('aiHint').textContent=t('启用后，每次向 Cindy 轻量模型提交最多 10 条草稿。模型可能在云端运行并消耗额度。积累 3 条后在回合结束时尝试，自动整理至少间隔 30 分钟。','Send up to 10 drafts to Cindy’s lightweight model. May use cloud services and quota. Runs after a turn with 3 drafts, at most every 30 minutes.');
+$('refine').textContent=t('立即整理','Refine now');
+$('purge').textContent=t('清除此目录向量缓存','Clear vector cache');
+$('enabled').onchange=async()=>{
+  const value=$('enabled').checked;
+  $('enabled').disabled=true;
+  if(!await send({kind:'toggleAI',project:$('project').value,value}))draw();
+  $('enabled').disabled=false;
+};
+$('refine').onclick=async()=>{
+  $('refine').disabled=true;
+  const data=await send({kind:'refine',project:$('project').value});
+  if(data)$('notice').textContent=t('本次整理 ','Refined ')+data.refined;
+  $('refine').disabled=!$('enabled').checked;
+};
+$('purge').onclick=async()=>{
+  if(await send({kind:'clearCache',project:$('project').value}))$('notice').textContent=t('缓存已清除','Cache cleared');
+};
+function draw(){
+  const path=$('project').value;
+  $('auto').hidden=!path;
+  $('enabled').checked=!!state.aiProjects?.includes(path);
+  $('refine').disabled=!$('enabled').checked||state.paused;
+  const run=state.aiRuns?.find(r=>r.project===path);
+  $('aiStatus').textContent=run?[new Date(run.time).toLocaleString(),({pending:t('已提交','Submitted'),done:t('已整理 ','Refined ')+(run.refined||0),failed:t('失败，原文已保留','Failed, originals kept')})[run.status]].join(' · '):'';
+  const a=state.activity;
+  $('recent').textContent=a&&path===a.project?t('最近扫描 ','Latest scan ')+new Date(a.at).toLocaleString()+t(' · 新增 ',' · Added ')+a.added+(a.partial?t(' · 部分历史',' · Partial'):''):'';
+  const q=$('search').value.toLowerCase();
+  const notes=state.notes.filter(n=>n.project===path && (!$("category").value||n.kind===$("category").value) && n.text.toLowerCase().includes(q)).reverse();
+  $('count').textContent=t('当前匹配 ','Matches ')+notes.length+' · '+t('本地占用 ','Local ')+Math.ceil(state.size/1024)+' / 4096 KB';
+  const list=$('list');list.replaceChildren();
+  if(!notes.length)list.textContent=t('暂无匹配。可以在项目对话中说“本项目的发布窗口由运营组确认”。','No matches. Try “This project requires release approval by Operations.”');
+  for(const n of notes){
+    const card=document.createElement('article'),area=document.createElement('textarea'),bar=document.createElement('div'),label=document.createElement('small');
+    area.maxLength=240;area.rows=2;area.value=n.text;area.setAttribute('aria-label',t('备忘内容','Note'));
+    bar.className='actions';
+    label.textContent=n.ready?t('待同步','Approved'):t('待确认','Review');
+    bar.append(label);
+    const op={id:n.id,before:n.text,ready:n.ready,project:path};
+    function button(title,fn,primary=false){
+      const b=document.createElement('button');b.textContent=title;b.onclick=fn;
+      if(primary)b.className='primary';bar.append(b);return b;
+    }
+    const del=button(t('删除','Remove'),()=>{
+      if(del.dataset.confirm)send({...op,kind:'remove'});
+      else {del.dataset.confirm='1';del.textContent=t('确认删除','Confirm removal')}
+    });
+    button(t('存草稿','Save draft'),()=>send({...op,kind:'save',text:area.value}));
+    button(t('确认同步','Approve'),()=>send({...op,kind:'save',text:area.value,approve:true}),true);
+    if(n.source){
+      const info=document.createElement('small');
+      info.textContent=[labels[n.kind],n.source==='user'?t('用户','User'):t('AI · 待核实','AI · verify'),new Date(n.time).toLocaleDateString()].join(' · ');
+      card.append(info);
+    }
+    if(n.original){
+      const original=document.createElement('details'),title=document.createElement('summary');
+      title.textContent=t('查看整理前原句','View original');
+      original.append(title,document.createTextNode(n.original));card.append(original);
+    }
+    card.append(area,bar);list.append(card);
+  }
+}
+async function refresh(){
+  try{
+    const r=await send({kind:'state'});if(!r)throw Error();
+    state=r.state;state.size=r.bytes;
+    const el=$('project'),prev=el.value;el.replaceChildren();
+    for(const p of new Set([...state.notes.map(n=>n.project),...(state.aiProjects||[]),...(state.progressPaths||[])]))el.add(new Option(p,p));
+    if([...el.options].some(n=>n.value===prev))el.value=prev;
+    el.hidden=!el.options.length;
+    $('pause').textContent=state.paused?t('恢复收集与召回','Resume'):t('暂停收集与召回','Pause');
+    draw();
+  }catch{$('notice').textContent=t('读取失败，请刷新','Read failed. Refresh to retry.')}
+}
+async function send(op){
+  $('notice').textContent='';
+  const request=crypto.randomUUID();
+  try{
+    const wake=await fetch('/wake');if(!wake.ok)throw Error();
+    const result=await new Promise((resolve,reject)=>{
+      const repeat=setInterval(()=>bus.postMessage({...op,request}),350);
+      const timer=setTimeout(()=>{clearInterval(repeat);bus.removeEventListener('message',listener);reject()},['scan','refine'].includes(op.kind)?90000:10000);
+      function listener(e){if(e.data.reply===request){clearInterval(repeat);clearTimeout(timer);bus.removeEventListener('message',listener);resolve(e.data)}}
+      bus.addEventListener('message',listener);bus.postMessage({...op,request});
+    });
+    if(result.ok){if(!['folders','state'].includes(op.kind))await refresh();return result;}
+    else $('notice').textContent=({model:t('模型暂不可用，原文保留','Model unavailable. Originals kept.'),paused:t('请先恢复收集','Resume collection first'),history:t('未能读取历史','History unavailable'),scope:t('项目目录不可用','Project unavailable'),unsafe:t('请检查敏感内容、长度和换行','Check sensitivity, length and line breaks'),duplicate:t('已有相同备忘','Duplicate note'),full:t('空间已满','Storage full')})[result.error]||t('内容已变化，请刷新','Content changed. Please refresh.');
+  }catch{$('notice').textContent=t('未收到确认，请刷新核对','No confirmation. Refresh to verify.')}
+}
+$('pause').onclick=()=>send({kind:'pause',value:!state.paused});
+$('refresh').onclick=refresh;$('project').onchange=draw;$('search').oninput=draw;refresh();
+</script>

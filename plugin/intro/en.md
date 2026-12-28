@@ -1,0 +1,7 @@
+Installation enables local message and turn events even for tasks that have not selected this plugin. The plugin extracts rules from user messages and incrementally checks user and AI text after completed turns. Drafts and progress stay in private plugin files, separate from native memory. Pause in plugin details.
+
+Start with Review earlier conversations. Choose a folder and 7, 30 or 90 days. Extract drafts, verify the source and approve useful notes. A repeat scan resumes previous progress.
+
+Select Project Memory for context and instructions in a task in the same folder. The task AI can recall approved notes and sync them to enabled Cindy project memory. Manage native notes under Personalization.
+
+Optional AI refinement sends up to 10 drafts from the enabled folder to Cindy's lightweight model, which may use cloud services and quota. Check the originals. Saving a SiliconFlow key enables BGE-M3 for all projects. Ranking sends the query and up to 24 uncached summaries. Clear the key to disable ranking. Clear local vectors separately per folder.

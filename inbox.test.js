@@ -1,0 +1,248 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm');
+const code=fs.readFileSync('plugin/main.js','utf8');
+
+function host(history,model,legacy={}){
+  let db=legacy,handler,reply,bus;
+  const files=new Map();
+  function snapshot(){return db.format===3?JSON.parse(files.get('memory-'+db.slot+'.json')):db}
+  const sessions=['a','b','a2'].map(id=>({id,workspaceKind:'project',source:'desktop',
+    workingDir:id==='b'?'C:/B':'C:/A',status:'active'}));
+  const context=vm.createContext({TextEncoder,setTimeout,clearTimeout,
+    BroadcastChannel:class{constructor(){bus=this}postMessage(x){reply=x}},
+    fetch:async(path,opts)=>{
+      assert.equal(path,'/kv');
+      if(opts)db=JSON.parse(opts.body);
+      return {ok:true,json:async()=>structuredClone(db)};
+    },
+    cindy:{onHostMessage(fn){handler=fn},send(x){if(x.kind==='oneshot_text')return model(x);reply=x},
+      fs:async({root,path,op,content})=>{
+        assert.equal(root,'data');
+        if(op==='write')files.set(path,content);
+        return {ok:true,content:files.get(path)};
+      },
+      host:{call:async(_,name,args)=>({content:[{text:JSON.stringify(name==='list_sessions'?{ok:true,sessions}:history(args))}]})}}
+  });
+  vm.runInContext(code,context);
+  return {
+    sessions, get notes(){return snapshot().notes||[]}, files, snapshot,
+    async status(path){
+      await handler({type:'tool-call',tool:'memory_status',args:{session_context:{
+        session_id:'a',workdir:path,workdir_is_local:true
+      }}});
+      return reply.result;
+    },
+    turn:(sessionId='a')=>handler({type:'event',name:'did-turn-end',data:{sessionId,endReason:'completed',turnStartedAt:Date.now()-100000}}),
+    async panel(data){await bus.onmessage({data:{request:Math.random(),...data}});return reply},
+    async review(changes=[],session_id='a'){
+      await handler({type:'tool-call',tool:'review_history',args:{changes,session_context:{
+        session_id,workdir:session_id==='a'?'C:/A':'C:/B',workdir_is_local:true,workdir_is_read_only:false
+      }}});return reply.result
+    },
+    emit:(sessionId,content,messageId='m',role='user')=>handler({type:'event',name:'did-message-created',data:{sessionId,role,content,messageId}}),
+    async read(sessionId){reply=null;await handler({type:'event',name:'will-compose-context',hookId:'h',data:{sessionId,text:'发布窗口'}});return reply},
+    async edit(n={},op={}){await bus.onmessage({data:{request:Math.random(),...n,kind:'save',approve:true,before:n.text,...op}});return reply},
+    async finish(n,session_id,workdir){await handler({type:'tool-call',tool:'finish_sync',args:{id:n.id,text:n.text,
+      session_context:{session_id,workdir,workdir_is_local:true,workdir_is_read_only:false}}});return reply.result.removed}
+  };
+}
+const rule='本项目的发布窗口由运营组确认';
+test('status checks do not disclose text or mismatched project counts',async()=>{
+  const h=host();
+  await h.emit('a',rule);
+  const status=await h.status('C:/A');
+  assert.equal(status.drafts,1);
+  assert.equal(status.storage,true);
+  assert.ok(!JSON.stringify(status).includes(rule));
+  assert.equal((await h.status('C:/B')).drafts,null);
+});
+test('only confirmed notes reach a second session of same project',async()=>{
+  const h=host();
+  await h.emit('a',rule);
+  assert.equal(h.notes.length,1);
+  assert.equal((await h.read('a2')).action,'allow');
+  assert.ok((await h.edit(h.notes[0])).ok);
+  assert.match((await h.read('a2')).blocks[0].text,/运营组/);
+  assert.equal((await h.read('b')).action,'allow');
+  assert.equal((await h.read('missing')).action,'allow');
+  assert.equal(await h.finish(h.notes[0],'b','C:/B'),false);
+  assert.equal(await h.finish(h.notes[0],'a','C:/B'),false);
+  assert.equal(await h.finish(h.notes[0],'a2','C:/A'),true);
+  assert.equal(h.notes.length,0);
+});
+test('concurrent delivery, duplicate text and repeated IDs',async()=>{
+  const h=host();
+  await Promise.all([h.emit('a',rule),h.emit('a',rule),h.emit('a2',rule,'m2'),
+    h.emit('b',rule),h.emit('a',[{type:'text',text:'本项目默认使用中文'}],'m3')]);
+  assert.equal(h.notes.length,3);
+});
+test('reject sensitive, unknown, speculative, assistant and paused inputs',async()=>{
+  const h=host();
+  await h.emit('missing',rule);
+  await h.emit('a',rule,'m','assistant');
+  for(const x of ['本项目默认 token=demo','例如：'+rule,rule+'？','暂时'+rule,'不要记录。'+rule])
+    await h.emit('a',x);
+  assert.equal(h.notes.length,0);
+  await h.edit({},{kind:'pause',value:true});
+  await h.emit('a',rule);
+  assert.equal(h.notes.length,0);
+});
+test('stale edits and receipts cannot remove updated note',async()=>{
+  const h=host();await h.emit('a',rule);await h.edit(h.notes[0]);
+  const old=h.notes[0];
+  await h.edit(old,{text:'本项目的发布窗口由交付组确认'});
+  assert.equal((await h.edit(old,{kind:'remove'})).error,'stale');
+  assert.equal(await h.finish(old,'a','C:/A'),false);
+  await h.edit(h.notes[0],{kind:'remove'});
+  assert.equal(h.notes.length,0);
+});
+test('settings scripts parse together',()=>{
+  const html=fs.readFileSync('plugin/settings.html','utf8');
+  new vm.Script([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).join('\n'));
+});
+test('structured user text and natural long-term preferences become drafts only',async()=>{
+  const h=host();
+  await h.emit('a',{text:'以后改完就提交并推送代码',images:[]});
+  await h.emit('a','改完代码就提交并推送','next');
+  await h.emit('a',{text:'以后默认用中文写文档吗？'},'question');
+  await h.emit('a',{text:'不要记录。以后默认用中文写文档'},'optout');
+  await h.emit('a',{text:'临时统一使用一个测试配置'},'temp');
+  assert.equal(h.notes.length,2);
+  assert.ok(h.notes.every(n=>!n.ready));
+});
+const scan={kind:'scan',project:'C:/A',days:30};
+function page(messages,more=false){
+  return {ok:true,sessions:{a:{workingDir:'C:/A'},b:{workingDir:'C:/B'},a2:{workingDir:'C:/B'}},
+    messages:messages.map(([id,text,role='user',sessionId='a',age=1])=>({
+      id,role,sessionId,content:{text},createdAt:new Date(Date.now()-age*86400000).toISOString()
+    })),hasMore:more,nextCursor:more?'next':null}
+}
+test('history pagination, all six categories, isolation and idempotence',async()=>{
+  const h=host(args=>{
+    assert.deepEqual([...args.session_ids],['a','a2']);
+    assert.deepEqual([...args.roles],['user','assistant']);
+    if(args.cursor)return page([['6','我们放弃了旧的缓存方案'],['7','本项目的目标是简化场景配置']]);
+    return page([['1','本项目的目标是简化场景配置'],['2','最终采用单进程设计以简化部署','assistant'],
+      ['3','以后修改完就提交并推送代码'],['4','根因是线程未退出。解决办法是取消订阅','assistant'],
+      ['5','我更喜欢简洁的面板布局'],['x','本项目默认使用外部代理','user','b'],
+      ['y','本项目默认禁用代理','user','a2'],['z','本项目默认保留旧文件','user','a',31],
+      ['s','本项目默认密码=invalid'],['i','不要记录。以后统一用这个工具']],true);
+  });
+  assert.equal((await h.panel(scan)).added,6);
+  assert.equal(new Set(h.notes.map(n=>n.kind)).size,6);
+  assert.ok(h.notes.every(x=>!x.ready&&x.project==='C:/A'));
+  assert.match(h.notes.find(x=>x.kind==='fix').text,/取消订阅/);
+  assert.equal((await h.panel(scan)).added,0);
+  assert.equal((await h.review([],'b')).total,0);
+  assert.equal((await h.read('a')).action,'allow');
+});
+test('agent refinement remains pending and cannot overwrite manual edits',async()=>{
+  const h=host(()=>page([['1','我更喜欢简洁的面板布局'],['2','项目目标是支持离线编辑']]));
+  await h.panel(scan);
+  const drafts=(await h.review()).drafts;
+  const changes=drafts.map(n=>({id:n.id,kind:n.kind,before:n.text,text:'新摘要 '+n.text}));
+  await h.edit(h.notes[1],{approve:false,text:'人工整理过的候选条目'});
+  assert.equal((await h.review(changes)).error,'stale');
+  assert.equal(h.notes[0].text,drafts[0].text);
+  assert.equal((await h.review(changes.slice(0,1))).updated,1);
+  assert.equal((await h.review()).total,0);
+  assert.ok(h.notes.every(x=>!x.ready));
+});
+test('failed, out-of-scope and paused history scans do not write',async()=>{
+  const h=host(()=>({ok:false}));
+  assert.equal((await h.panel(scan)).error,'history');
+  assert.equal((await h.panel({...scan,project:'C:/C'})).error,'scope');
+  await h.edit({},{kind:'pause',value:true});
+  assert.equal((await h.panel(scan)).error,'paused');
+  assert.equal(h.notes.length,0);
+});
+
+test('private snapshots migrate old KV and support more than 64KB',async()=>{
+  const notes=Array.from({length:500},(_,i)=>({id:'d'+i,text:'历史备忘'.repeat(20)+i,project:'C:/A',ready:false}));
+  const h=host(null,null,{notes});
+  await h.emit('a',rule);
+  assert.equal(h.notes.length,501);
+  assert.ok((await h.panel({kind:'state'})).bytes>65536);
+  assert.equal(h.files.size,1);
+  await h.edit(h.notes[0],{kind:'remove'});
+  assert.equal(h.files.size,2);
+  assert.equal(h.notes.length,500);
+});
+test('resume only after the last committed history page, then advance start time',async()=>{
+  let calls=[],failed=false;
+  const h=host(args=>{
+    calls.push(args);
+    if(calls.length===1)return page([['a','本项目默认使用中文编写文档']],true);
+    if(!failed){failed=true;return {ok:false}}
+    return page([['b','本项目默认使用中文编写说明']]);
+  });
+  assert.equal((await h.panel(scan)).error,'history');
+  assert.equal(h.notes.length,1);
+  assert.equal((await h.panel(scan)).added,1);
+  assert.equal(calls[2].cursor,'next');
+  assert.equal(calls[2].to,calls[0].to);
+  await new Promise(resolve=>setTimeout(resolve,5));
+  await h.panel(scan);
+  assert.equal(calls[3].from,calls[0].to);
+  assert.equal(h.notes.length,2);
+});
+test('AI is opt-in per directory, throttled, and cannot autoapprove drafts',async()=>{
+  let calls=0;
+  const h=host(()=>page([]),req=>{
+    calls++;assert.ok(!req.prompt.includes('另一个项目'));
+    return {ok:true,text:JSON.stringify({notes:[{i:0,kind:'fix',text:'归纳结果需要人工核实'},{i:1,text:'token=mock',kind:'fix'}]})};
+  });
+  for(let i=0;i<3;i++)await h.emit('a',rule+i,'m'+i);
+  await h.emit('b','本项目默认使用另一个项目的设置');
+  await h.turn();assert.equal(calls,0);
+  await h.panel({kind:'toggleAI',project:'C:/A',value:true});
+  await h.turn();assert.equal(calls,1);
+  assert.equal(h.notes[0].original,rule+'0');
+  assert.ok(h.notes.every(n=>!n.ready));
+  assert.equal(h.notes[1].text,rule+'1');
+  for(let i=4;i<7;i++)await h.emit('a',rule+i,'m'+i);
+  await h.turn();assert.equal(calls,1);
+});
+test('model failure preserves text and is retryable',async()=>{
+  const h=host(()=>page([]),()=>({ok:false}));
+  await h.emit('a',rule);
+  await h.panel({kind:'toggleAI',project:'C:/A',value:true});
+  assert.equal((await h.panel({kind:'refine',project:'C:/A'})).error,'model');
+  assert.equal(h.notes[0].text,rule);
+  assert.equal(h.snapshot().aiRuns[0].status,'failed');
+});
+test('failed snapshot verification leaves the prior pointer and draft intact',async()=>{
+  const h=host();
+  await h.emit('a',rule);
+  const before=h.snapshot();
+  h.files.set=()=>{};
+  const result=await h.edit(h.notes[0],{text:'修改过的规则'});
+  assert.equal(result.error,'verify');
+  assert.deepEqual(h.snapshot(),before);
+});
+test('when a manual edit wins a race with the model, never replace it',async()=>{
+  let resolveModel,ready;
+  const waiting=new Promise(resolve=>{ready=resolve});
+  const h=host(()=>page([]),()=>new Promise(resolve=>{resolveModel=resolve;ready()}));
+  await h.emit('a',rule);
+  await h.panel({kind:'toggleAI',project:'C:/A',value:true});
+  const run=h.panel({kind:'refine',project:'C:/A'});
+  await waiting;
+  await h.edit(h.notes[0],{approve:false,text:'人工编辑后的发布规则'});
+  resolveModel({ok:true,text:JSON.stringify({notes:[{i:0,kind:'workflow',text:'旧的模型建议'}]})});
+  await run;
+  assert.equal(h.notes[0].text,'人工编辑后的发布规则');
+});
+test('resuming collection skips the paused time interval',async()=>{
+  const requests=[];
+  const h=host(args=>{requests.push(args);return page([])});
+  await h.turn();
+  await h.panel({kind:'pause',value:true});
+  await h.turn();
+  assert.equal(requests.length,1);
+  await h.panel({kind:'pause',value:false});
+  await new Promise(resolve=>setTimeout(resolve,10));
+  await h.turn();
+  assert.equal(Date.parse(requests[1].from),h.snapshot().resumedAt);
+});

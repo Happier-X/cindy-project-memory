@@ -1,0 +1,11 @@
+*.cindy
+*.zip
+.env*
+node_modules/
+dist/
+coverage/
+*.log
+*.key
+*.pem
+memory-*.json
+vectors-*.json

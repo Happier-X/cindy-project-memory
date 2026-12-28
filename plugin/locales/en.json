@@ -1,0 +1,22 @@
+{
+  "name": "Project Memory",
+  "description": "Collect project drafts incrementally, refine them with optional AI and cache vectors locally for native memory workflows.",
+  "whenToUse": "Recall project agreements, record lasting decisions or check duplicate project notes. Refine historical project drafts.",
+  "tools": {
+    "plan_memory": {
+      "description": "Compare a durable fact with complete same-topic notes from this project and propose a native write or flag conflicts. No storage access."
+    },
+    "rank_memory": {
+      "description": "Rank project summaries. A saved key sends query and summaries to SiliconFlow BGE-M3. Otherwise or on failure, match locally."
+    },
+    "finish_sync": {
+      "description": "Remove a matching approved local note after verifying native storage in this project. Does not modify native memory."
+    },
+    "review_history": {
+      "description": "Read or refine unedited history drafts in this project. Leaves them pending and never writes to native memory."
+    },
+    "memory_status": {
+      "description": "Check project matching, private storage, pause state and draft counts. Read-only. No note text returned."
+    }
+  }
+}

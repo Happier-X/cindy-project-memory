@@ -202,7 +202,7 @@ async function send(op){
     const wake=await fetch('/wake');if(!wake.ok)throw Error();
     const result=await new Promise((resolve,reject)=>{
       const repeat=setInterval(()=>bus.postMessage({...op,request}),350);
-      const timer=setTimeout(()=>{clearInterval(repeat);bus.removeEventListener('message',listener);reject()},['scan','refine','testAI','preview','deepen'].includes(op.kind)?90000:10000);
+      const timer=setTimeout(()=>{clearInterval(repeat);bus.removeEventListener('message',listener);reject()},['scan','refine','testAI','preview','deepen'].includes(op.kind)?120000:10000);
       function listener(e){if(e.data.reply===request){clearInterval(repeat);clearTimeout(timer);bus.removeEventListener('message',listener);resolve(e.data)}}
       bus.addEventListener('message',listener);bus.postMessage({...op,request});
     });

@@ -492,3 +492,83 @@ test('memory center is a standalone CSP-safe localized page',()=>{
   new vm.Script(js);
   for(const [,id] of js.matchAll(/\$\(['"]([\w-]+)['"]\)/g))assert.ok(html.includes('id="'+id+'"'),id);
 });
+
+test('backfill covers every session batch and records counters without raw text',async()=>{
+  const sessions=Array.from({length:260},(_,i)=>({id:'s'+i,workspaceKind:'project',source:'desktop',
+    workingDir:'C:/A',status:'active'}));
+  const h=host(args=>{
+    const messages=args.session_ids.map(id=>({id:'m-'+id,role:'user',sessionId:id,
+      content:{text:'本项目默认使用工具'+id},createdAt:new Date(Date.now()-3600000).toISOString()}));
+    return {ok:true,sessions:Object.fromEntries(messages.map(m=>[m.sessionId,{workingDir:'C:/A'}])),
+      messages,hasMore:false,nextCursor:null};
+  });
+  h.sessions.splice(0,h.sessions.length,...sessions);
+  const first=await h.panel({kind:'scan',project:'C:/A',days:30});
+  assert.equal(first.added,200);
+  assert.equal(first.partial,true);
+  assert.equal(first.doneBatches,4);
+  assert.equal(h.notes.length,200);
+  const second=await h.panel({kind:'scan',project:'C:/A',days:30});
+  assert.equal(second.added,60);
+  assert.equal(second.partial,false);
+  assert.equal(second.doneBatches,6);
+  assert.equal(h.notes.length,260);
+  const state=await h.panel({kind:'state'});
+  const insight=state.insights.find(x=>x.project==='C:/A');
+  assert.equal(insight.scans.messages,260);
+  assert.equal(insight.scans.candidates,260);
+  assert.equal(insight.scans.added,260);
+  assert.equal(insight.scans.last.batches,6);
+  assert.equal(insight.backfill.done,6);
+  assert.ok(!JSON.stringify(state.insights).includes('工具'));
+  assert.ok(!JSON.stringify(state.insights).includes('默认'));
+  const third=await h.panel({kind:'scan',project:'C:/A',days:30});
+  assert.equal(third.added,0);
+  assert.equal(third.duplicates,0);
+  assert.equal(h.notes.length,260);
+});
+
+test('diagnostics explain filtered messages without storing the conversation',async()=>{
+  const h=host(()=>page([
+    ['q','这个项目应该怎么部署？'],
+    ['e','例如：本项目默认使用工具'],
+    ['s','本项目默认密码=secret']
+  ]));
+  assert.equal((await h.panel(scan)).added,0);
+  const state=await h.panel({kind:'state'});
+  const insight=state.insights.find(x=>x.project==='C:/A');
+  assert.equal(insight.scans.messages,3);
+  assert.equal(insight.scans.candidates,0);
+  assert.equal(insight.scans.skipped,3);
+  assert.ok(insight.hints.includes('no-facts'));
+  assert.ok(!JSON.stringify(state.insights).includes('secret'));
+  assert.ok(!JSON.stringify(state.insights).includes('部署'));
+});
+
+test('recall telemetry counts requests, hits and per-note use after flush',async()=>{
+  const h=host(null,null,{notes:[sample('a',rule)]});
+  assert.match((await h.read('a2','发布窗口')).blocks[0].text,/运营组/);
+  let state=await h.panel({kind:'state'});
+  let insight=state.insights.find(x=>x.project==='C:/A');
+  assert.equal(insight.recall.requests,1);
+  assert.equal(insight.recall.hits,1);
+  assert.equal(insight.recall.selected,1);
+  assert.equal(h.notes[0].usedCount,1);
+  await h.read('a2','发布窗口');
+  state=await h.panel({kind:'state'});
+  insight=state.insights.find(x=>x.project==='C:/A');
+  assert.equal(insight.recall.requests,2);
+  assert.equal(insight.recall.hits,2);
+  assert.equal(h.notes[0].usedCount,2);
+  assert.ok(!JSON.stringify(state.insights).includes(rule));
+});
+
+test('no-match recall is surfaced without inventing a hit',async()=>{
+  const h=host(null,null,{notes:[sample('a',rule)]});
+  for(let i=0;i<3;i++)await h.read('a2','完全无关的内容');
+  const state=await h.panel({kind:'state'});
+  const insight=state.insights.find(x=>x.project==='C:/A');
+  assert.equal(insight.recall.requests,3);
+  assert.equal(insight.recall.hits,0);
+  assert.ok(insight.hints.includes('no-match'));
+});

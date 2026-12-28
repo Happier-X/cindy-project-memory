@@ -1,4 +1,4 @@
-Open Memory Center in navigation or More to search across projects, view counts and edit notes. Backup and restore uses Library staging for JSON and Markdown exports. Protect plaintext paths and notes. Restore by original path as drafts, skipping duplicates and retaining expiry and archives. Native memories are excluded.
+Open Memory Center in navigation or More to search across projects, view counts and edit notes. Memory insights show scanned messages, extracted candidates, filter reasons and recall hits by project, with buttons to backfill the last 30 or 90 days in batches. Insights store counters only, not chat text. Backup and restore uses Library staging for JSON and Markdown exports. Protect plaintext paths and notes. Restore by original path as drafts, skipping duplicates and retaining expiry and archives. Native memories are excluded.
 
 Review conflicts, expiry and archives by project. Adjust importance and lifetime per note. Timed notes skip native sync. Conflicting and expired notes are withheld from recall. Restore archived notes as drafts.
 

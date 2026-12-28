@@ -35,7 +35,7 @@ async function request(kind,data={}){
       stop();
       if(r.ok)resolve(r);else reject(Error(r.error));
     }
-    const timer=setTimeout(()=>{stop();reject(Error())},kind==='exportNotes'?300000:kind==='scan'?120000:30000);
+    const timer=setTimeout(()=>{stop();reject(Error())},kind==='exportNotes'?300000:['scan','deepMine'].includes(kind)?120000:30000);
     bus.addEventListener('message',listen);send();
   });
 }
@@ -149,6 +149,8 @@ function drawInsights(){
     :t('按项目汇总已记录的扫描与召回事件，选择项目后可补全历史。','Stored scans and recalls by project. Select a project to backfill history.');
   $('insightNote').textContent=t('仅保存计数和召回次数，不保存对话原文。','Only counters and recall counts are stored. Raw chat text is not saved.');
   $('scan30').disabled=!project||scanning;$('scan90').disabled=!project||scanning;
+  $('mineBtn').disabled=!project||scanning;
+  $('mineBtn').textContent=t('智能深挖经验（轻量模型）','AI mine insights (lightweight model)');
   $('scan30').textContent=(last?.partial&&last.days===30)||remaining?.days===30?t('继续 30 天扫描','Continue 30-day scan'):t('补全最近 30 天','Backfill 30 days');
   $('scan90').textContent=(last?.partial&&last.days===90)||remaining?.days===90?t('继续 90 天扫描','Continue 90-day scan'):t('补全最近 90 天','Backfill 90 days');
 }
@@ -207,6 +209,16 @@ async function runScan(days){
   }catch(e){failure(e)}finally{scanning=false;drawInsights()}
 }
 $('scan30').onclick=()=>runScan(30);$('scan90').onclick=()=>runScan(90);
+$('mineBtn').onclick=async()=>{
+  const project=$('project').value;
+  if(!project||scanning)return;
+  scanning=true;drawInsights();notice('');
+  try{
+    const r=await request('deepMine',{project,days:30});
+    await refresh();
+    notice(t('深挖完成：新增 ','Mining done: added ')+(r.mined||0)+t(' 条备忘，其中自动生效 ',' notes, auto-activated ')+(r.ready||0)+t(' 条',''));
+  }catch(e){failure(e);notice(t('深挖未完成，可能是模型暂不可用，请稍后再试。','Mining failed. Model may be unavailable; retry later.'))}finally{scanning=false;drawInsights()}
+};
 for(const format of ['json','md'])$(format).onclick=async()=>{
   $('json').disabled=$('md').disabled=true;
   try{

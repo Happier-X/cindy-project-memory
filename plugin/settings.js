@@ -42,7 +42,14 @@ $('hint').textContent=t('自动收集本机项目约定并同步到 Cindy 原生
 function drawAutoApproveOnly(){
   $('autoApproveLabel').textContent=t('自动就绪用户明确规则和已验证修复（关闭后新条目进入待确认）','Auto-activate clear rules and verified fixes (off sends new notes to review)');
   $('autoApprove').checked=state.autoApprove!==false;
+  $('autoMineLabel').textContent=t('自动深挖存量对话，提炼高价值历史经验（使用轻量模型，默认每 30 分钟最多一次）','Automatically mine older conversations into durable notes (lightweight model, at most once per 30 min)');
+  $('autoMine').checked=state.autoMineEnabled!==false;
 }
+$('autoMine').onchange=async()=>{
+  $('autoMine').disabled=true;
+  if(!await send({kind:'toggleAutoMine',value:$('autoMine').checked}))$('autoMine').checked=state.autoMineEnabled!==false;
+  $('autoMine').disabled=false;
+};
 $('autoApprove').onchange=async()=>{
   $('autoApprove').disabled=true;
   if(!await send({kind:'toggleAuto',value:$('autoApprove').checked}))drawAutoApproveOnly();

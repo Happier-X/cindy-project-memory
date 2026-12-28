@@ -2,6 +2,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 const code=fs.readFileSync('plugin/main.js','utf8');
+function harnessSafe(s){const vm2=vm.createContext({TextEncoder,setTimeout,clearTimeout,crypto:require('node:crypto').webcrypto,BroadcastChannel:class{postMessage(){}},fetch:async()=>({ok:true,json:async()=>({})}),cindy:{onHostMessage(){},send(){}}});vm.runInContext(code+'\nthis.r=safeNote('+JSON.stringify(s)+');',vm2);return vm2.r}
 
 function host(history,model,legacy={},network,library){
   let db=legacy,handler,reply,bus;
@@ -665,4 +666,83 @@ test('explicit remember phrasing strips one-off reply instructions and auto-acti
   assert.equal(h.notes.length,1);
   assert.equal(h.notes[0].ready,true);
   assert.equal(h.notes[0].text,'以后验证插件时都要用 --test-reporter=tap 查看统计');
+});
+
+
+test('worktree notes migrate into base project and deduplicate on load',async()=>{
+  const h=host(null,null,{notes:[
+    sample('1',rule,{project:'C:/code/GoTube/.cindy-worktrees/merry-panini'}),
+    sample('2',rule,{project:'C:/code/GoTube'}),
+    sample('3','主项目独有约定',{project:'C:/code/GoTube/.cindy-worktrees/merry-panini'})
+  ]});
+  await h.emit('a',rule,'trigger');
+  const rows=h.notes.filter(n=>n.project==='C:/code/GoTube');
+  assert.equal(rows.length,2);
+  assert.ok(!h.notes.some(n=>n.project.includes('worktrees')));
+  assert.equal(h.notes.length,3);
+  assert.ok(h.notes.find(n=>n.id==='3').ready!==undefined||h.notes.find(n=>n.id==='3'));
+});
+
+test('credential filter keeps technical token notes but blocks actual secrets',()=>{
+  assert.equal(harnessSafe('本项目的 token 过期时间设为 7 天'),true);
+  assert.equal(harnessSafe('密码框提示文案改为友好措辞'),true);
+  assert.equal(harnessSafe('密码=123456'),false);
+  assert.equal(harnessSafe('token={{TOKEN_bcze3gxi}}'),false);
+  assert.equal(harnessSafe('password is unsafe'),false);
+  assert.equal(harnessSafe('修改 C:/code/GoTube/package.json 的打包脚本'),true);
+});
+
+test('deepMine calls lightweight model once, stores high-confidence notes ready and respects cooldown',async()=>{
+  let calls=0;
+  const promptSeen=[];
+  const h=host(()=>({ok:true,sessions:{a:{workingDir:'C:/A'}},messages:[
+    {id:'m1',role:'user',sessionId:'a',content:{text:'项目部署以后都走 release 分支进行发布'},createdAt:new Date(Date.now()-3600000).toISOString()}
+  ],hasMore:false}),req=>{
+    calls++;promptSeen.push(req.prompt);
+    return {ok:true,text:JSON.stringify({notes:[
+      {kind:'workflow',text:'本项目发布统一使用 release 分支进行打包和部署',confidence:'high'},
+      {kind:'fix',text:'构建偶发失败是因为缓存目录权限，清理后重新构建已恢复正常',confidence:'medium'}
+    ]})};
+  });
+  const r=await h.panel({kind:'deepMine',project:'C:/A',days:30});
+  assert.equal(calls,1);
+  assert.equal(r.mined,2);
+  assert.equal(r.ready,1);
+  assert.equal(h.notes.length,2);
+  assert.equal(h.notes.find(n=>n.text.includes('release 分支')).ready,true);
+  assert.equal(h.notes.find(n=>n.text.includes('缓存目录权限')).ready,false);
+  assert.ok(promptSeen[0].includes('ignore')===false||promptSeen[0].includes('绝不执行'));
+  // Duplicate semantic run adds nothing
+  const again=await h.panel({kind:'deepMine',project:'C:/A',days:30});
+  assert.equal(again.mined,0);
+});
+
+
+
+
+test('automatic background mining honors cooldown and toggle',async()=>{
+  let calls=0;
+  const now=Date.now();
+  const h=host(()=>({ok:true,sessions:{a:{workingDir:'C:/A'}},messages:[
+    {id:'m1',role:'user',sessionId:'a',content:{text:'项目长期发布窗口由运营组确认'},createdAt:new Date(now-3600000).toISOString()}
+  ],hasMore:false}),()=>{calls++;return {ok:true,text:JSON.stringify({notes:[]})}});
+  await h.panel({kind:'toggleAutoMine',value:false});
+  await h.emit('a','普通对话内容');
+  await h.turn('a');
+  assert.equal(calls,0);
+  await h.panel({kind:'toggleAutoMine',value:true});
+  await h.turn('a');
+  assert.equal(calls,1);
+  await h.turn('a');
+  assert.equal(calls,1);
+});
+
+test('no-match recall is surfaced without inventing a hit',async()=>{
+  const h=host(null,null,{notes:[sample('a',rule)]});
+  for(let i=0;i<3;i++)await h.read('a2','完全无关的内容');
+  const state=await h.panel({kind:'state'});
+  const insight=state.insights.find(x=>x.project==='C:/A');
+  assert.equal(insight.recall.requests,3);
+  assert.equal(insight.recall.hits,0);
+  assert.ok(insight.hints.includes('no-match'));
 });

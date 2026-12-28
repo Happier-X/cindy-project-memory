@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "minCindyVersion": "0.1.212",
   "id": "project-memory",
-  "version": "4.2.0",
+  "version": "4.3.0",
   "kind": "chip",
   "entry": "main.js",
   "icon": "assets/icon.png",
@@ -264,6 +264,24 @@
           }
         }
       }
+    },
+    {
+      "name": "pm_mine",
+      "description": "从历史对话智能深挖当前项目的长期经验（使用轻量模型，只写插件备忘，不写原生记忆）。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "type": "integer",
+            "enum": [
+              7,
+              30,
+              90
+            ]
+          }
+        }
+      }
     }
   ],
   "systemPrompt": [
@@ -324,7 +342,7 @@
       "oneshot"
     ]
   },
-  "releaseNotes": "无感记忆增强：用户明确约定和已验证修复自动生效，无需手动确认；同主题新规则自动替代旧规则；新增启动工具和内置技能，未勾选插件的本地项目任务也可自动同步和召回原生记忆。",
+  "releaseNotes": "存量记忆深挖与项目归并：自动识别 .cindy-worktrees 工作树归属主项目；放宽技术经验提取并修正路径误杀密钥问题；默认开启低频智能深挖（使用 Cindy 快速通道模型），自动从历史对话提炼高置信项目经验并生效，可一键关闭；记忆中心支持手动深挖。",
   "githubRelease": "Happier-X/cindy-project-memory",
   "skill": {
     "items": [

@@ -38,7 +38,16 @@ $('title').textContent=t('项目备忘','Project inbox');
 $('refresh').textContent=t('刷新','Refresh');
 $('search').placeholder=t('搜索当前项目','Search this project');
 $('vector').textContent=t('语义检索 · 硅基流动','Semantic search · SiliconFlow');
-$('hint').textContent=t('自动收集本机项目约定。确认后，选用插件的任务可召回并同步。已同步的记忆请到 Cindy 个性化设置查看。','Collect local rules. Approved notes can be recalled and synced by selected tasks. See Personalization for native notes.');
+$('hint').textContent=t('自动收集本机项目约定并同步到 Cindy 原生记忆，所有任务自动召回，无需勾选本插件。可在左侧「记忆中心」查看和管理。','Automatically collects local project rules and syncs them to Cindy native memory for recall in every task. No plugin selection needed. Manage in Memory Center.');
+function drawAutoApproveOnly(){
+  $('autoApproveLabel').textContent=t('自动就绪用户明确规则和已验证修复（关闭后新条目进入待确认）','Auto-activate clear rules and verified fixes (off sends new notes to review)');
+  $('autoApprove').checked=state.autoApprove!==false;
+}
+$('autoApprove').onchange=async()=>{
+  $('autoApprove').disabled=true;
+  if(!await send({kind:'toggleAuto',value:$('autoApprove').checked}))drawAutoApproveOnly();
+  $('autoApprove').disabled=false;
+};
 const labels={goal:t('项目目标','Goal'),decision:t('技术决策','Decision'),workflow:t('开发规范','Workflow'),fix:t('问题经验','Fix'),preference:t('偏好','Preference'),rejected:t('已否决方案','Rejected')};
 $('archiveTitle').textContent=t('回溯历史会话','Review earlier conversations');
 $('archiveHint').textContent=t('仅读取所选目录的问答，在本机生成草稿。不会直接写入原生记忆。需要归纳时，在同目录任务中说「整理本项目的历史草稿」。','Scan questions and answers locally in one folder. Only drafts are saved. Ask a task in this folder to refine the history drafts.');
@@ -71,7 +80,7 @@ $('scan').onclick=async()=>{
 $('category').add(new Option(t('全部类别','All categories'),''));
 for(const [value,title] of Object.entries(labels))$('category').add(new Option(title,value));
 $('category').onchange=()=>draw();
-const phases={active:t('未归档','Unarchived'),draft:t('待确认','Draft'),approved:t('可召回','Active'),conflict:t('疑似冲突','Conflict'),expired:t('已过期','Expired'),archived:t('已归档','Archived')};
+const phases={active:t('未归档','Unarchived'),draft:t('待确认','Draft'),approved:t('可召回','Active'),conflict:t('疑似冲突','Conflict'),expired:t('已过期','Expired'),superseded:t('已替代','Superseded'),archived:t('已归档','Archived')};
 for(const [key,title] of Object.entries(phases))$('phase').add(new Option(title,key));
 $('phase').onchange=draw;
 $('cleanup').onclick=()=>send({kind:'archiveExpired',project:$('project').value});
@@ -119,7 +128,7 @@ function draw(){
   const expired=group.filter(n=>n.status==='expired').length;
   $('cleanup').disabled=!expired;
   $('cleanup').textContent=t('归档本项目过期项','Archive expired in project')+' ('+expired+')';
-  const notes=group.filter(n=>(phase==='active'?n.status!=='archived':n.status===phase) && (!$("category").value||n.kind===$("category").value) && n.text.toLowerCase().includes(q)).reverse();
+  const notes=group.filter(n=>(phase==='active'?n.status!=='archived'&&n.status!=='superseded':n.status===phase) && (!$("category").value||n.kind===$("category").value) && n.text.toLowerCase().includes(q)).reverse();
   $('count').textContent=t('当前匹配 ','Matches ')+notes.length+' · '+t('本地占用 ','Local ')+Math.ceil(state.size/1024)+' / 4096 KB';
   const list=$('list');list.replaceChildren();
   if(!notes.length)list.textContent=t('暂无匹配。可以在项目对话中说“本项目的发布窗口由运营组确认”。','No matches. Try “This project requires release approval by Operations.”');
@@ -129,6 +138,7 @@ function draw(){
     bar.className='actions';
     label.textContent=n.referenceOnly?t('仅供召回','Reference only'):n.ready?t('待同步','Approved'):t('待确认','Review');
     if(n.status!=='approved')label.textContent=phases[n.status];
+    if(n.syncedAt)label.textContent+=' · '+t('已同步','Synced');
     label.textContent+=t(' · 重要性 ',' · Importance ')+n.importance+'/100'+(n.expiresAt?t(' · 到期 ',' · Expires ')+new Date(n.expiresAt).toLocaleString():'');
     if(n.conflictWith){
       const warning=document.createElement('strong');
@@ -145,7 +155,7 @@ function draw(){
       if(del.dataset.confirm)send({...op,kind:'remove'});
       else {del.dataset.confirm='1';del.textContent=t('确认删除','Confirm removal')}
     });
-    if(n.archived){
+    if(n.archived||n.superseded){
       area.readOnly=true;
       button(t('恢复为草稿','Restore draft'),()=>send({...op,kind:'restore'}));
     }else{
@@ -191,6 +201,7 @@ async function refresh(){
     for(const p of new Set([...state.notes.map(n=>n.project),...(state.aiProjects||[]),...(state.onlineProjects||[]),...(state.progressPaths||[])]))el.add(new Option(p,p));
     if([...el.options].some(n=>n.value===prev))el.value=prev;
     el.hidden=!el.options.length;
+    drawAutoApproveOnly();
     $('pause').textContent=state.paused?t('恢复收集与召回','Resume'):t('暂停收集与召回','Pause');
     draw();
   }catch{$('notice').textContent=t('读取失败，请刷新','Read failed. Refresh to retry.')}

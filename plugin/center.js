@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const t=(cn,en)=>navigator.language.startsWith('zh')?cn:en;
 const phases={all:t('全部备忘','All notes'),draft:t('待确认','Drafts'),approved:t('可召回','Active'),
-  conflict:t('疑似冲突','Conflicts'),expired:t('已过期','Expired'),archived:t('已归档','Archived')};
+  conflict:t('疑似冲突','Conflicts'),expired:t('已过期','Expired'),superseded:t('已替代','Superseded'),archived:t('已归档','Archived')};
 const categories={goal:t('目标','Goal'),decision:t('决策','Decision'),workflow:t('流程','Workflow'),
   fix:t('修复','Fix'),preference:t('偏好','Preference'),rejected:t('否决','Rejected')};
 const bus=new BroadcastChannel('project-memory-panel-v2');
@@ -73,6 +73,8 @@ function noteCard(n){
   area.setAttribute('aria-label',t('备忘','Note'));
   const meta=[phases[n.status],categories[n.kind],n.imported?t('导入','Imported'):n.source==='assistant'?t('AI 待核实','AI · verify'):'',
     n.ready&&!n.archived?(n.referenceOnly?t('仅供召回','Reference only'):t('待同步','Sync queue')):'',
+    n.syncedAt?t('已同步原生','Synced to native'):'',
+    n.supersededBy?t('已被新规则替代','Replaced by newer rule'):'',
     n.usedCount?t('召回 ','Used ')+n.usedCount+t(' 次',' times'):'',
     n.importance+'/100',n.time?new Date(n.time).toLocaleDateString():'',
     n.expiresAt?t('到期 ','Expires ')+new Date(n.expiresAt).toLocaleString():''];
@@ -81,7 +83,7 @@ function noteCard(n){
   if(n.conflictWith)card.append(node('div',t('请核对另一条约定 · ','Compare with · ')+n.conflictWith,'warning'));
   card.append(area,controls,actions);
   const op={id:n.id,project:n.project,before:n.text,ready:n.ready,beforeReference:!!n.referenceOnly,revision:n.revision||0};
-  if(n.archived){
+  if(n.archived||n.superseded){
     actions.append(button(t('恢复为草稿','Restore draft'),()=>change('restore',op)));return card;
   }
   const priority=choices(node('select'),[['auto',t('自动评分','Auto')],['high',t('高优先','High')],['low',t('低优先','Low')]],t('重要性','Priority'));
@@ -162,7 +164,7 @@ function draw(){
     b.setAttribute('aria-pressed',String(phase===key));
     b.append(node('b',key==='all'?filtered.length:filtered.filter(n=>n.status===key).length));stats.append(b);
   }
-  const matches=filtered.filter(n=>phase==='all'||phase===n.status).sort((a,b)=>
+  const matches=filtered.filter(n=>phase==='all'?(n.status!=='archived'&&n.status!=='superseded'):phase===n.status).sort((a,b)=>
     ($('sort').value==='score'?b.importance-a.importance:0)||(b.editedAt||b.time)-(a.editedAt||a.time));
   $('count').textContent=matches.length+t(' 条匹配 · 点击上方数字筛选状态',' matches · Select a count to filter');
   $('list').replaceChildren(...matches.slice(0,limit).map(noteCard));

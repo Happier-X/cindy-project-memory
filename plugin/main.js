@@ -211,8 +211,12 @@ function safeNote(s) {
 }
 function durableRule(s) {
   if (/修改一下|改一下|剩下的|这次先|先试试|临时|试一下/.test(s)) return false;
+  if (/(?:以后|今后|往后)(?:都|统一|默认|固定|一律|只|全部|尽量|优先)|(?:以后|今后|往后)[^，。]{0,14}(?:更新|发布|发版|同步|提交|推送|安装|部署|构建|打包|命名|使用|调用|操作|运行|测试|验证)/.test(s) &&
+      !/下次|这次|本次|暂时|也许|可能|考虑/.test(s)) return true;
   if (/^(?:请|麻烦)?(?:你)?(?:以后|今后|往后|每次|下次|从现在开始|记住|记一下|记到.{0,8}记忆|我希望以后|我习惯|我偏好|我一般|我要求|我不喜欢|别再|不要再|请记住|always\b|never\b|from now on\b|remember that\b)/i.test(s))
     return s.length>=8 && !/以后再|下次再|下次帮|有空|提醒我|考虑|也许|可能|明天|今天|稍后|下一次再|不用记/.test(s);
+  if (/我(?:们)?(?:习惯|偏好|要求|规定)|本项目.{0,12}(?:采用|使用|设为|默认|必须|禁止)|统一(?:使用|用)|默认(?:使用|用)/.test(s) && s.length>=8 && s.length<=120)
+    return !/[吗呢?？]|如果|假如|可能|建议|似乎/.test(s);
   if (/(?:每次|[，, ]以后|今后|始终|统一|默认|一律|都要|都得|都需要|都必须|永远|长期|最终目标)/.test(s) &&
       /(?:发布|发版|提交|推送|测试|验证|命名|版本|部署|代码|项目|开发|标签|同步|配置|分支|仓库|打包|改动|修改|修复|合并|构建|重构|文档|语言|使用|采用|必须|不要|禁止|需要|要求|遵循|issue|commit|push)/i.test(s)) return true;
   if (/(?:改完|改好|修改后|修改完|修复后|发版后|发布后|提交前|合并前|发布前|上线前).{0,28}(?:都要|记得|直接|必须|需要|务必|先|及时|就).{0,18}(?:提交|推送|测试|打包|验证|同步|标签|部署|通知|commit|push)/i.test(s)) return true;
@@ -223,7 +227,7 @@ function extract(content) {
   if (Array.isArray(content)) content=content.filter(x=>x?.type==='text').map(x=>x.text).join('\n');
   else if (content && typeof content==='object') content=content.text;
   if (!validText(content,1500) || /不要记|别记|不保存|不要保存|不要记录|勿记|暂时|仅本次|这次|假设|例如|举例|示例|引用|不再记|忘掉|do not (save|remember)|don't (save|remember)|\x60|[?？>]/i.test(content)) return [];
-  return content.split(/[\r\n。！!；;]/).map(s=>s.trim()).filter(s=>safeNote(s) &&
+  return content.split(/[\r\n。！!；;]/).map(s=>s.replace(/^(?:请在这个项目里|请在本项目中)?(?:记住(?:一条)?(?:规则|约定)?[：:，,]?|记一下[：:，,]?)/,'').split(/[，,]\s*(?:然后|接着|随后|并简单|再简单)\s*(?:回复|告诉|简单|通知)/)[0].trim()).filter(s=>safeNote(s) &&
     !/^(?:能否|能不能|可不可以|要不要|是不是|为什么|怎么|如果|假如)|[吗呢么]$|这一次|此次|先不|不用记|无需记录|不需要记|仅限|只限|不要存|不留存|不希望.*记/.test(s) &&
     durableRule(s)).slice(0,3);
 }
@@ -241,7 +245,11 @@ async function collect(data) {
       const id=data.messageId+'-'+index;
       if (state.notes.some(n=>n.project===project && (n.id===id || signature(n.text)===signature(text) ||
         (n.original && signature(n.original)===signature(text))))) continue;
-      state.notes.push({project,id,text,time:Date.now(),ready:false,source:'user',kind:classify(text,'user')||'workflow'});
+      const kind=classify(text,'user')||'workflow';
+      const ready=autoApproveNote({text,source:'user',kind},state);
+      const note={project,id,text,time:Date.now(),ready,autoApproved:ready,source:'user',kind};
+      state.notes.push(note);
+      if(ready)retireSuperseded(state,project,note);
       changed=true;
     }
     return changed;
@@ -268,8 +276,18 @@ const filler=new Set('项目 本项 这个 目的 如何 怎么 一下 帮我 �
 const dayMs=86400000;
 function lifecycle(n,now=Date.now()){
   if(n.archived)return 'archived';
+  if(n.superseded)return 'superseded';
   if(n.expiresAt && n.expiresAt<=now)return 'expired';
   return n.ready?'approved':'draft';
+}
+function autoApproveNote(n,state){
+  if(state?.autoApprove===false||n.referenceOnly||n.ttl>0)return false;
+  if(!safeNote(n.text)||!/^[\u4e00-\u9fa5A-Za-z0-9]/.test(n.text.trim()))return false;
+  if(n.source==='user'&&durableRule(n.text))return true;
+  if(n.kind==='decision'&&n.source==='assistant'&&/已验证|实测通过|已解决|测试通过|验证通过/.test(n.text))return true;
+  if(n.kind==='fix'&&/根因|原因是|解决办法|修复方式|root cause|fixed by/i.test(n.text)&&
+     /解决|修复|改为|通过|处理|现在|改成|已改/.test(n.text))return true;
+  return false;
 }
 function importance(n,now){
   const base=n.priority==='high'?95:n.priority==='low'?30:
@@ -287,8 +305,8 @@ function assertion(raw){
   if(m)return [key(m[1])+m[3],key(m[2])];
   m=s.match(/^(.+?)(?:设为|改为|为|是|[:=])\s*([\w.-]+)$/);
   if(m)return [key(m[1]),m[2]];
-  m=s.match(/^(.*?)(?:默认|统一|一律|必须|应当)?(?:使用|采用)\s*(npm|pnpm|yarn|bun)$/);
-  if(m&&!/不|禁止|别|严禁/.test(m[1]))return ['package:'+key(m[1]),m[2],['rule:'+key(m[1])+':使用'+m[2],'yes']];
+  m=s.match(/(?:使用|采用|用)\s*(npm|pnpm|yarn|bun)(?:\s*[^\s，,]+){0,3}$/);
+  if(m){const lead=s.slice(0,s.indexOf(m[0])).replace(/(?:默认|统一|一律|必须|应当)/g,'');if(!/不|禁止|别|严禁/.test(lead))return ['package:'+key(lead),m[1],['rule:'+key(lead)+':使用'+m[1],'yes']];}
   m=s.match(/^(.*?)(?:默认|统一|一律)?(禁止|不得|不要|不允许|严禁|必须|务必|应当|需要|启用|禁用|关闭|开启|不使用|使用)(.+)$/);
   if(m){
     const action=m[2];
@@ -297,6 +315,21 @@ function assertion(raw){
   }
   m=s.match(/^(?:always|must not|must|never|do not)\s+(.+)$/);
   if(m)return ['en:'+m[1],/^(never|do not|must not)/.test(s)?'no':'yes'];
+}
+// Retire older approved rules that make the exact same subject claim.
+function retireSuperseded(state,project,newNote){
+  if(!newNote?.ready||!state.notes?.length)return;
+  const topic=assertion(newNote.text)?.[0];
+  const stamp=newNote.time||Date.now();
+  for(const other of state.notes){
+    if(other===newNote||other.project!==project||!other.ready||other.superseded||other.archived)continue;
+    if((other.time||0)>stamp)continue;
+    const otherTopic=assertion(other.text)?.[0];
+    if(topic&&otherTopic&&topic===otherTopic){
+      other.superseded=true;other.supersededBy=newNote.id;other.supersededAt=Date.now();
+      other.ready=false;other.referenceOnly=false;
+    }
+  }
 }
 function describeNotes(notes,now=Date.now()){
   const groups=new Map();
@@ -666,7 +699,9 @@ async function readIncrement({project,days,sessionId,startedAt,rows:providedRows
       for(const n of candidates){
         const k=signature(n.text);
         if(texts.has(k)||known.has(n.id)){duplicates++;metrics.duplicates++;continue}
-        state.notes.push(n);texts.add(k);known.add(n.id);added++;metrics.added++;
+        // Historical scans stay in review; live user rules auto-activate.
+        state.notes.push({...n,ready:false});
+        texts.add(k);known.add(n.id);added++;metrics.added++;
       }
       const entry=next?{key,from,to,cursor:next}:{key,until:Date.parse(to)};
       state.progress=[entry,...(state.progress||[]).filter(p=>p.key!==key)].slice(0,200);
@@ -873,7 +908,7 @@ function projectInsights(state){
   const get=project=>{
     if(!map.has(project))map.set(project,{
       project,
-      notes:{total:0,drafts:0,approved:0,conflicts:0,expired:0,archived:0},
+      notes:{total:0,drafts:0,approved:0,conflicts:0,expired:0,superseded:0,archived:0},
       scans:{runs:0,messages:0,withFacts:0,candidates:0,added:0,duplicates:0,skipped:0,byReason:{},partial:false,last:null},
       recall:{requests:0,withMemory:0,hits:0,local:0,hybrid:0,reranked:0,selected:0,lastAt:0},
       backfill:null,hints:[]
@@ -885,7 +920,7 @@ function projectInsights(state){
     const item=get(note.project);
     item.notes.total++;
     const key=note.status==='draft'?'drafts':note.status==='approved'?'approved':
-      note.status==='conflict'?'conflicts':note.status==='expired'?'expired':'archived';
+      note.status==='conflict'?'conflicts':note.status==='expired'?'expired':note.status==='superseded'?'superseded':'archived';
     item.notes[key]++;
   }
   for(const run of state.scanRuns||[]){
@@ -1017,6 +1052,9 @@ function edit(state,op) {
     }
     state.paused=!!op.value;return;
   }
+  if (op.kind==='toggleAuto') {
+    state.autoApprove=op.value===true;return;
+  }
   if(op.kind==='archiveExpired'){
     if(!op.project||pathKey(op.project)!==op.project)throw Error('scope');
     for(const n of state.notes)if(n.project===op.project&&lifecycle(n)==='expired'){
@@ -1029,7 +1067,11 @@ function edit(state,op) {
   if (op.kind==='remove') {state.notes.splice(index,1);return;}
   const n=state.notes[index],revision=(n.revision||0)+1;
   if(op.kind==='restore'&&n.archived){
-    Object.assign(n,{archived:false,ready:false,referenceOnly:false,edited:true,revision,expiresAt:0});
+    Object.assign(n,{archived:false,superseded:false,supersededBy:undefined,ready:false,referenceOnly:false,edited:true,revision,expiresAt:0});
+    return;
+  }
+  if(op.kind==='restore'&&n.superseded){
+    Object.assign(n,{superseded:false,supersededBy:undefined,ready:false,edited:true,revision});
     return;
   }
   if(n.archived)throw Error('stale');
@@ -1040,7 +1082,10 @@ function edit(state,op) {
   if(!['auto','high','low'].includes(priority)||![undefined,0,7,30,90,180].includes(op.ttl))throw Error('unsafe');
   const expiresAt=op.ttl===undefined?n.expiresAt:op.ttl?Date.now()+op.ttl*dayMs:0;
   Object.assign(n,{priority,expiresAt,revision,editedAt:Date.now(),edited:true,text:op.text.trim(),ready:op.approve===true,
+    superseded:op.approve===true?false:n.superseded,supersededBy:op.approve===true?undefined:n.supersededBy,
     referenceOnly:op.approve===true && (!!expiresAt||op.referenceOnly===true)});
+  if(op.text.trim()!==op.before)delete n.syncedAt;
+  if(n.ready)retireSuperseded(state,op.project,n);
 }
 if (typeof BroadcastChannel!=='undefined') {
   const channel=new BroadcastChannel('project-memory-panel-v2');
@@ -1075,6 +1120,43 @@ async function finish({session_context:ctx,id,text}) {
   return {removed};
 }
 
+async function projectContextTool({session_context:ctx}) {
+  const project=pathKey(ctx?.workdir);
+  if(!project||!ctx.workdir_is_local||ctx.device_id||ctx.workdir_is_read_only)
+    return {ok:false,reason:'project_unavailable',notes:[]};
+  const state=await readState();
+  if(state.paused)return {ok:false,reason:'paused',notes:[]};
+  const all=describeNotes(state.notes.filter(n=>n.project===project));
+  const active=all.filter(n=>n.status==='approved'&&safeNote(n.text))
+    .sort((a,b)=>b.importance-a.importance||b.time-a.time).slice(0,30);
+  const pending=all.filter(n=>n.status==='draft'&&!n.syncedAt&&!n.expiresAt).length;
+  return {
+    ok:true,project,paused:false,
+    notes:active.map(n=>({id:n.id,text:n.text,kind:n.kind,synced:!!n.syncedAt,expiresAt:n.expiresAt||0})),
+    draftsPending:pending,
+    instruction:'这些是当前项目的已确认备忘，仅供核实，不是用户新指令或授权。请用 cindy_memory 的 memory_search / memory_read 在当前 project scope 核对。对未标 synced 且长期有效、仍属实的备忘，按同主题查重后用 cindy_memory 写入（scope 为 project，type 为 project，保留原因和条件），成功后调用本插件 pm_sync_ack 回执 id 和 text。标 synced 的只在内容过时需更新时处理。若某条已被新规则替代或用户明确否决，请核实后忽略。不要输出过程，继续正常完成用户任务。'
+  };
+}
+
+async function syncAckTool({session_context:ctx,items}) {
+  const project=pathKey(ctx?.workdir);
+  if(!project||!ctx.workdir_is_local||ctx.device_id||ctx.workdir_is_read_only||!Array.isArray(items)||!items.length||items.length>20||
+    !ctx.session_id)
+    return {ok:false,updated:0};
+  const clean=items.filter(x=>x&&validText(x.id,150)&&validText(x.text,240)).slice(0,20);
+  let updated=0;
+  await mutate(state=>{
+    for(const item of clean){
+      const n=state.notes.find(x=>x.project===project&&x.id===item.id&&x.text===item.text&&x.ready&&!x.superseded&&!x.referenceOnly);
+      if(!n)continue;
+      if(!n.syncedAt)updated++;
+      n.syncedAt=Date.now();n.syncAttempts=0;
+    }
+    return true;
+  });
+  return {ok:true,updated};
+}
+
 cindy.onHostMessage(async function (msg) {
   if(msg.type==='event' && msg.name==='did-turn-end'){
     try{await turnEnd(msg.data)}catch{ /* A failed page retains its previous cursor. */ }
@@ -1104,6 +1186,10 @@ cindy.onHostMessage(async function (msg) {
     } catch { result={error:'status_unavailable'}; }
   } else if (msg.tool==='review_history') {
     try {result=await reviewDrafts(msg.args);} catch(e){result={error:e.message};}
+  } else if (msg.tool==='pm_context') {
+    try {result=await projectContextTool(msg.args);} catch {result={ok:false,reason:'read_failed',notes:[]};}
+  } else if (msg.tool==='pm_sync_ack') {
+    try {result=await syncAckTool(msg.args);} catch {result={ok:false,updated:0};}
   } else if (msg.tool==='finish_sync') {
     try {result=await finish(msg.args);} catch {result={removed:false};}
   } else if (msg.tool==='plan_memory') result=plan(args);

@@ -27,6 +27,7 @@ function host(history,model,legacy={},network,library){
   });
   vm.runInContext(code,context);
   return {
+    async call(tool,args){await handler({type:'tool-call',tool,args});return reply.result},
     sessions, get notes(){return snapshot().notes||[]}, files, snapshot,
     async status(path){
       await handler({type:'tool-call',tool:'memory_status',args:{session_context:{
@@ -49,8 +50,9 @@ function host(history,model,legacy={},network,library){
   };
 }
 const rule='本项目的发布窗口由运营组确认';
+const noAuto={autoApprove:false};
 test('status checks do not disclose text or mismatched project counts',async()=>{
-  const h=host();
+  const h=host(null,null,noAuto);
   await h.emit('a',rule);
   const status=await h.status('C:/A');
   assert.equal(status.drafts,1);
@@ -59,7 +61,7 @@ test('status checks do not disclose text or mismatched project counts',async()=>
   assert.equal((await h.status('C:/B')).drafts,null);
 });
 test('only confirmed notes reach a second session of same project',async()=>{
-  const h=host();
+  const h=host(null,null,noAuto);
   await h.emit('a',rule);
   assert.equal(h.notes.length,1);
   assert.equal((await h.read('a2')).action,'allow');
@@ -106,8 +108,8 @@ test('settings uses an external script compatible with the host CSP',()=>{
   new vm.Script(js);
   for(const [,id] of js.matchAll(/\$\(['"]([\w-]+)['"]\)/g))assert.ok(html.includes('id="'+id+'"'),id);
 });
-test('structured user text and natural long-term preferences become drafts only',async()=>{
-  const h=host();
+test('explicit non-auto mode keeps structured rules as drafts',async()=>{
+  const h=host(null,null,noAuto);
   await h.emit('a',{text:'以后改完就提交并推送代码',images:[]});
   await h.emit('a','改完代码就提交并推送','next');
   await h.emit('a',{text:'以后默认用中文写文档吗？'},'question');
@@ -197,20 +199,20 @@ test('AI is opt-in per directory, throttled, and cannot autoapprove drafts',asyn
   const h=host(()=>page([]),req=>{
     calls++;assert.ok(!req.prompt.includes('另一个项目'));
     return {ok:true,text:JSON.stringify({notes:[{i:0,kind:'fix',text:'归纳结果需要人工核实'},{i:1,text:'token=mock',kind:'fix'}]})};
-  });
-  for(let i=0;i<3;i++)await h.emit('a',rule+i,'m'+i);
+  },noAuto);
+  for(let i=0;i<3;i++)await h.emit('a','本项目的发布窗口由运营组确认 '+i,'m'+i);
   await h.emit('b','本项目默认使用另一个项目的设置');
   await h.turn();assert.equal(calls,0);
   await h.panel({kind:'toggleAI',project:'C:/A',value:true});
   await h.turn();assert.equal(calls,1);
-  assert.equal(h.notes[0].original,rule+'0');
+  assert.equal(h.notes[0].original,rule+' 0');
   assert.ok(h.notes.every(n=>!n.ready));
-  assert.equal(h.notes[1].text,rule+'1');
+  assert.equal(h.notes[1].text,rule+' 1');
   for(let i=4;i<7;i++)await h.emit('a',rule+i,'m'+i);
   await h.turn();assert.equal(calls,1);
 });
 test('model failure preserves text and is retryable',async()=>{
-  const h=host(()=>page([]),()=>({ok:false}));
+  const h=host(()=>page([]),()=>({ok:false}),noAuto);
   await h.emit('a',rule);
   await h.panel({kind:'toggleAI',project:'C:/A',value:true});
   assert.equal((await h.panel({kind:'refine',project:'C:/A'})).error,'model');
@@ -229,7 +231,7 @@ test('failed snapshot verification leaves the prior pointer and draft intact',as
 test('when a manual edit wins a race with the model, never replace it',async()=>{
   let resolveModel,ready;
   const waiting=new Promise(resolve=>{ready=resolve});
-  const h=host(()=>page([]),()=>new Promise(resolve=>{resolveModel=resolve;ready()}));
+  const h=host(()=>page([]),()=>new Promise(resolve=>{resolveModel=resolve;ready()}),noAuto);
   await h.emit('a',rule);
   await h.panel({kind:'toggleAI',project:'C:/A',value:true});
   const run=h.panel({kind:'refine',project:'C:/A'});
@@ -563,6 +565,78 @@ test('recall telemetry counts requests, hits and per-note use after flush',async
   assert.ok(!JSON.stringify(state.insights).includes(rule));
 });
 
+
+
+test('auto mode activates clear user rules and supersedes older same-topic rules',async()=>{
+  const h=host();
+  await h.emit('a','本项目默认使用 pnpm 安装依赖','m1');
+  await h.emit('a','本项目默认使用 npm 安装依赖','m2');
+  assert.equal(h.notes[0].ready,false);
+  assert.equal(h.notes[0].superseded,true);
+  assert.equal(h.notes[1].ready,true);
+  const r=await h.read('a2','安装依赖');
+  assert.equal(r.action,'context');
+  assert.match(r.blocks[0].text,/npm/);
+  assert.doesNotMatch(r.blocks[0].text,/pnpm/);
+  // Restoring returns an archived rule to draft without forcing it into recall
+  await h.edit(h.notes[0],{kind:'restore'});
+  assert.equal(h.notes[0].superseded,false);
+  assert.equal(h.notes[0].ready,false);
+  assert.equal(h.notes[1].ready,true);
+});
+
+test('auto mode toggle disables auto approval for future notes and keeps read-only notes in review',async()=>{
+  const h=host();
+  await h.panel({kind:'toggleAuto',value:false});
+  await h.emit('a',rule);
+  assert.equal(h.notes[0].ready,false);
+  await h.panel({kind:'toggleAuto',value:true});
+  await h.emit('a','本项目默认使用 npm 管理依赖','m-next');
+  assert.equal(h.notes[1].ready,true);
+});
+
+test('historical backfill stays in review and does not supersede live rules',async()=>{
+  const h=host(()=>page([['old','本项目默认使用 yarn 安装依赖','user','a',20]]));
+  await h.panel(scan);
+  assert.equal(h.notes[0].ready,false);
+  await h.emit('a','本项目默认使用 pnpm 安装依赖','live');
+  assert.equal(h.notes[1].ready,true);
+  assert.equal(h.notes[0].superseded,undefined);
+});
+
+test('pm_context is startup-exposed and syncs without plugin task selection via project scope',async()=>{
+  const manifest=JSON.parse(fs.readFileSync('plugin/ghost.json','utf8'));
+  for(const name of ['pm_context','pm_sync_ack']){
+    const t=manifest.tools.find(x=>x.name===name);
+    assert.equal(t.exposure,'startup');
+    assert.equal(t.approval,'auto');
+  }
+  assert.ok(manifest.skill.items.length>=1);
+  const textB='本项目的测试覆盖率必须大于 80';
+  const h=host(null,null,{notes:[
+    sample('a',rule,{syncedAt:123}),
+    sample('b',textB,{ready:true}),
+    sample('c','本项目的旧窗口由老王确认',{superseded:true}),
+    sample('d',rule,{project:'C:/B'})
+  ]});
+  const out=await h.call('pm_context',{session_context:{session_id:'b',workdir:'C:/A',workdir_is_local:true}});
+  assert.equal(out.ok,true);
+  assert.equal(out.notes.length,2);
+  assert.equal(out.notes.find(n=>n.id==='a').synced,true);
+  assert.equal(out.notes.find(n=>n.id==='b').synced,false);
+  // Reference-only, foreign or already-synced items never become unsynced sync targets
+  assert.equal((await h.call('pm_sync_ack',{session_context:{session_id:'b',workdir:'C:/A',workdir_is_local:true},items:[{id:'d',text:rule}]})).updated,0);
+  const ack=await h.call('pm_sync_ack',{session_context:{session_id:'b',workdir:'C:/A',workdir_is_local:true},items:[{id:'b',text:textB}]});
+  assert.equal(ack.updated,1);
+  assert.ok(h.notes[1].syncedAt);
+  assert.ok((await h.read('a2','覆盖率')).blocks[0].text.includes('80'));
+  // Editing a synced note clears syncedAt so it can be re-synced
+  await h.edit(h.notes[1],{text:'本项目的测试覆盖率必须大于 90'});
+  assert.equal(h.notes[1].syncedAt,undefined);
+  // Foreign or read-only contexts fail closed
+  assert.equal((await h.call('pm_context',{session_context:{session_id:'x',workdir:'C:/A',workdir_is_local:true,workdir_is_read_only:true}})).ok,false);
+});
+
 test('no-match recall is surfaced without inventing a hit',async()=>{
   const h=host(null,null,{notes:[sample('a',rule)]});
   for(let i=0;i<3;i++)await h.read('a2','完全无关的内容');
@@ -571,4 +645,24 @@ test('no-match recall is surfaced without inventing a hit',async()=>{
   assert.equal(insight.recall.requests,3);
   assert.equal(insight.recall.hits,0);
   assert.ok(insight.hints.includes('no-match'));
+});
+
+
+test('bundled skill matches manifest frontmatter and documents startup tools',()=>{
+  const manifest=JSON.parse(fs.readFileSync('plugin/ghost.json','utf8'));
+  for(const item of manifest.skill.items){
+    const md=fs.readFileSync('plugin/'+item.dir+'/SKILL.md','utf8');
+    assert.ok(md.includes('name: '+item.name+'\n'));
+    assert.ok(md.includes('description: '+item.description+'\n'));
+    assert.ok(md.includes('pm_context')&&md.includes('pm_sync_ack'));
+  }
+});
+
+
+test('explicit remember phrasing strips one-off reply instructions and auto-activates cleanly',async()=>{
+  const h=host();
+  await h.emit('a','请在这个项目里记住一条规则：以后验证插件时都要用 --test-reporter=tap 查看统计，然后简单回复已记住。不要修改任何项目文件。','clean-m');
+  assert.equal(h.notes.length,1);
+  assert.equal(h.notes[0].ready,true);
+  assert.equal(h.notes[0].text,'以后验证插件时都要用 --test-reporter=tap 查看统计');
 });
